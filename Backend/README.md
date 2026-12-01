@@ -1,7 +1,7 @@
 # LGMD Insight Accelerator – Backend
 
 Python backend that serves the Insight Accelerator dashboard from
-`workspace.default.attruby_ia`, using the same dimensions and measures as the
+`workspace.default.sample_data_attruby` (same columns as `attruby_ia`, compliance-safe sample data), using the same dimensions and measures as the
 Databricks metric view (originally migrated from `Insight Accelerator.pbit`).
 It exposes a REST API (FastAPI) and can also be imported directly by a Dash,
 Streamlit or notebook frontend.
@@ -142,7 +142,7 @@ trend = service.trend("first_fill", "month").to_dataframe()
    folder with `Backend/app.yaml` also works, but then there is no dashboard.)
 2. Add a SQL warehouse resource with key `sql-warehouse` (permission: Can use).
 3. Grant the app's service principal `USE CATALOG` on `workspace`, `USE SCHEMA`
-   on `workspace.default` and `SELECT` on `workspace.default.attruby_ia`.
+   on `workspace.default` and `SELECT` on `workspace.default.sample_data_attruby`.
 
 `app.yaml` starts the app; host and credentials are injected automatically,
 so no token is needed.
@@ -154,7 +154,7 @@ so no token is needed.
 | `DATABRICKS_SERVER_HOSTNAME` / `DATABRICKS_HOST` | – | warehouse host |
 | `DATABRICKS_HTTP_PATH` / `DATABRICKS_WAREHOUSE_ID` | – | one of the two |
 | `DATABRICKS_TOKEN` | – | if empty, Databricks SDK auth is used |
-| `IA_SOURCE_TABLE` | `workspace.default.attruby_ia` | |
+| `IA_SOURCE_TABLE` | `workspace.default.sample_data_attruby` | |
 | `IA_CACHE_TTL_SECONDS` | 300 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |

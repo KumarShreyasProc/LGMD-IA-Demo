@@ -58,6 +58,14 @@ export function Summary() {
 
   return (
     <div className="page summary">
+      {/* The dashboard reads SP/HUB data only: the box shows it, and its dropdown has no other source. */}
+      <label className="source-select">
+        <span className="slicer-label">Select Source</span>
+        <select defaultValue="sphub" aria-label="Select Source">
+          <option value="sphub">SP/HUB</option>
+        </select>
+      </label>
+
       <div className="builder">
         <section className="builder-box">
           <h3 className="box-title">Select Fields</h3>
