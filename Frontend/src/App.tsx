@@ -36,8 +36,8 @@ export default function App() {
   return (
     <div className="shell">
       <header className="top">
-        <span className="brand">bridgebio</span>
-        <h1>Insights Accelerator</h1>
+        <img className="brand" src="/bridgebio-logo.png" alt="BridgeBio" />
+        <h1>LGMD Insights Accelerator</h1>
         <span />
       </header>
       <div className="body">

@@ -2,8 +2,8 @@
 // saved in localStorage so it survives page switches, refreshes and reopening the app.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  DATE_FILTERS, FIELDS, MEASURES, PAGE_FILTERS, PATIENT_ID_FILTER, PATIENT_SEARCH, SOURCES, filterLabel,
-  type PageId, type SourceId,
+  DATE_FILTERS, FIELDS, MEASURES, PAGE_FILTERS, PATIENT_ID_FILTER, PATIENT_SEARCH, filterLabel,
+  type PageId,
 } from '../config/model';
 import {
   api, formatValue, toApiFilters,
@@ -12,7 +12,6 @@ import {
 import { parseVisual, type VisualConfig } from '../visuals/config';
 
 export interface FilterState {
-  sources: SourceId[];     // Summary "Select Source"
   fields: string[];        // Summary fields, in the order they were checked (= matrix hierarchy)
   measures: string[];      // Summary measures
   selections: Selections;  // slicer values by dimension
@@ -22,7 +21,6 @@ export interface FilterState {
 }
 
 export const DEFAULT_STATE: FilterState = {
-  sources: ['sphub'],
   fields: ['enrolling_hcp_territory'],
   measures: ['new_patients_filled'],
   selections: {},
@@ -70,7 +68,6 @@ function sanitize(raw: unknown): FilterState {
     }
   }
   return {
-    sources: idList(raw.sources, SOURCES.map((s) => s.id), DEFAULT_STATE.sources),
     fields: idList(raw.fields, FIELDS.filter((f) => f.live).map((f) => f.id), DEFAULT_STATE.fields),
     measures: idList(raw.measures, MEASURES.filter((m) => m.live).map((m) => m.id), DEFAULT_STATE.measures),
     selections,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { formatValue, type Value } from '../data/api';
+import { compareValues as compare } from '../data/sort';
 
 interface Props {
   columns: string[];
@@ -10,9 +11,6 @@ interface Props {
   numericFrom?: number; // columns at or after this index are right-aligned
 }
 
-function compare(x: Value, y: Value) {
-  return typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
-}
 
 /** Blue-header table with sorting and paging, like the Power BI table visual. */
 export function DataTable({ columns, rows, format = (v) => formatValue(v), total, pageSize = 15, numericFrom = 1 }: Props) {

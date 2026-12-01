@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Row, Value } from '../data/api';
+import { compareValues as compare } from '../data/sort';
 
 interface Props {
   fields: string[];          // row hierarchy, outer → inner
@@ -20,10 +21,6 @@ type Sort = { col: string; measure: string | null; dir: 1 | -1 }; // measure nul
 const TOTAL = '__total';
 const keyOf = (path: Value[]) => JSON.stringify(path);
 
-function compare(x: Value, y: Value, blanksFirst: boolean) {
-  if (x === null || y === null) return x === y ? 0 : (x === null) === blanksFirst ? -1 : 1;
-  return typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
-}
 
 /** Nodes come from the row totals; with a column, each node also gets one cell per column value. */
 function buildTree(fields: string[], nodeLevels: Row[][], column?: { name: string; levels: Row[][] }): Node[] {

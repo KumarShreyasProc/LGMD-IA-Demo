@@ -6,6 +6,7 @@ import {
   type ApiFilters, type DimensionMeta, type MeasureMeta, type FieldMeta, type Loadable, type QueryResult, type Row, type Value,
 } from '../data/api';
 import { useFilters } from '../state/filters';
+import { calendarOrder, compareValues } from '../data/sort';
 import { OTHER_COLOR, SERIES } from '../config/palette';
 import { againstMeta, isChart, isPie, makeLabeler, normalize, visualTitle, type VisualConfig } from './config';
 
@@ -29,11 +30,7 @@ export interface VisualData {
 
 const isDateDim = (name: string, dims: Map<string, DimensionMeta>) => dims.get(name)?.kind === 'date';
 
-/** Blanks first, numbers numerically, text naturally (Power BI's ascending order). */
-export function compareValues(a: Value, b: Value) {
-  if (a === null || b === null) return a === b ? 0 : a === null ? -1 : 1;
-  return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true });
-}
+export { compareValues } from '../data/sort';
 
 /** A measure that is a plain SUM (no ratio or average): its values for parts add up to the whole. */
 const isAdditive = (m?: MeasureMeta) => !!m?.expression && /^(COALESCE\()?SUM\(/i.test(m.expression.trim()) && !m.expression.includes('/');
@@ -60,12 +57,13 @@ function useVisualData(config: VisualConfig | null, filters: ApiFilters, dims: M
     data: {
       config,
       fields,
-      leaf: levels[levels.length - 1].rows,
+      // Calendar fields (e.g. Enrollment Month) read in calendar order on axes, tables and exports.
+      leaf: calendarOrder(levels[levels.length - 1].rows, [...config.rows, ...(config.columns ? [config.columns] : [])]),
       levels: levels.map((r) => r.rows),
-      rowTotals: rowTotals.map((r) => r.rows),
+      rowTotals: rowTotals.map((r) => calendarOrder(r.rows, config.rows)),
       columnTotals: columnTotals?.rows ?? [],
       grand: grand?.rows[0],
-      columnValues: shown.sort(compareValues),
+      columnValues: shown.sort((a, b) => compareValues(a, b)),
       columnCount: ranked.length,
       additive: new Set(config.values.filter((v) => isAdditive(measures.find((m) => m.name === v)))),
       truncated: all.some((r) => r.rows.length >= ROW_LIMIT),
