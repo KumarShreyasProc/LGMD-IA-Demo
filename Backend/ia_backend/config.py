@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from .errors import ConfigError
 
-DEFAULT_SOURCE_TABLE = "workspace.default.sample_data_attruby"
+DEFAULT_SOURCE_TABLE = "workspace.default.attruby_ia"
 _TABLE_RE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 
 
