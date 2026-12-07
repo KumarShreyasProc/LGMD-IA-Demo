@@ -66,6 +66,25 @@ _TEXT_FIXES = {
     "date": "TRY_CAST({col} AS DATE)",
     "timestamp": "TRY_CAST({col} AS TIMESTAMP)",
 }
+_DATETIME_TYPES = {"date", "timestamp", "timestamp_ntz"}
+
+
+def _type_fix(column: str, table_type: str, kind: str) -> str | None:
+    """SQL that gives `column` the type and text form the model (and the dashboard) expect, or None
+    if it already has them. Text columns are cast (above). Typed tables can also store the model's
+    text columns as dates or numbers: months then read 'Jan 2026' and years '2026', as in a text
+    load; and a timestamp holding a calendar date becomes a DATE."""
+    col = quote_ident(column)
+    if table_type in _TEXT_TYPES:
+        return _TEXT_FIXES[kind].format(col=col)
+    if kind == "string" and table_type in _DATETIME_TYPES:
+        pattern = "MMM yyyy" if column.lower().endswith("_month") else "yyyy-MM-dd"
+        return f"DATE_FORMAT({col}, '{pattern}')"
+    if kind == "string":
+        return f"CAST({col} AS STRING)"
+    if kind == "date" and table_type in _DATETIME_TYPES - {"date"}:
+        return f"CAST({col} AS DATE)"
+    return None
 
 
 def _number(value: Any) -> float | None:
@@ -102,15 +121,17 @@ class InsightAcceleratorService:
         missing = sorted({d.column for d in self.model.dimensions.values()
                           if d.column.lower() not in available})
         kinds = {d.column.lower(): d.kind for d in self.model.dimensions.values() if not d.derived}
-        text_fixes = {c: _TEXT_FIXES[kinds[c.lower()]].format(col=quote_ident(c))
-                      for c, t in zip(columns, schema.column_types)
-                      if t in _TEXT_TYPES and c.lower() in kinds}
-        retyped = sorted(c for c in text_fixes if kinds[c.lower()] != "string")
+        types = {c: str(t).lower() for c, t in zip(columns, schema.column_types)}
+        fixes = {c: fix for c, t in types.items() if c.lower() in kinds
+                 if (fix := _type_fix(c, t, kinds[c.lower()])) is not None}
+        retyped = sorted(c for c in fixes if types[c] in _TEXT_TYPES and kinds[c.lower()] != "string")
+        converted = sorted(c for c in fixes if types[c] not in _TEXT_TYPES)
         self.schema_info = {
             "table": self.settings.source_table,
             "columns_found": len(columns),
             "computed_in_backend": sorted(to_derive),
             "text_columns_typed_in_backend": retyped,
+            "typed_columns_converted_in_backend": converted,
             "missing_columns": missing,
         }
         if missing:
@@ -119,11 +140,14 @@ class InsightAcceleratorService:
         if retyped:
             log.warning("%s stores these columns as text; casting them in queries: %s",
                         self.settings.source_table, ", ".join(retyped))
+        if converted:
+            log.info("%s: converting these columns to the model's form in queries: %s",
+                     self.settings.source_table, ", ".join(converted))
 
         select_typed = None
-        if text_fixes:
-            names = ", ".join(quote_ident(c) for c in text_fixes)
-            fixed = ", ".join(f"{expr} AS {quote_ident(c)}" for c, expr in text_fixes.items())
+        if fixes:
+            names = ", ".join(quote_ident(c) for c in fixes)
+            fixed = ", ".join(f"{expr} AS {quote_ident(c)}" for c, expr in fixes.items())
             select_typed = f"SELECT * EXCEPT ({names}), {fixed} FROM {table}"
         if to_derive:  # computed from the typed columns
             extra = ", ".join(f"{expr} AS {quote_ident(name)}" for name, expr in to_derive.items())

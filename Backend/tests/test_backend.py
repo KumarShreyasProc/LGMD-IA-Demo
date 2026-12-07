@@ -23,7 +23,7 @@ from ia_backend.config import Settings  # noqa: E402
 from ia_backend.db import QueryResult  # noqa: E402
 from ia_backend.errors import QueryError  # noqa: E402
 from ia_backend.semantic_model import MODEL  # noqa: E402
-from ia_backend.service import InsightAcceleratorService  # noqa: E402
+from ia_backend.service import InsightAcceleratorService, _type_fix  # noqa: E402
 
 COLUMNS = [
     "src_table", "crx_ptnt_id", "prgrm_nm", "enrolling_hcp_region", "enrollment_date",
@@ -431,6 +431,18 @@ def test_frontend_is_served_at_root_without_shadowing_the_api():
         api_only = create_app(Settings(), frontend_dist=dist / "missing")
         assert _asgi_get(api_only, "/api/health")[0] == 200
         assert _asgi_get(api_only, "/")[0] == 404
+
+
+def test_typed_columns_take_the_models_form():
+    # Tables differ: attruby_ia stores everything as text, sample_data_attruby uses real types.
+    # Either way the dashboard must see 'Jan 2026' months, '2026' years and plain dates.
+    assert _type_fix("enrollment_month", "timestamp", "string") == "DATE_FORMAT(`enrollment_month`, 'MMM yyyy')"
+    assert _type_fix("enrollment_year", "bigint", "string") == "CAST(`enrollment_year` AS STRING)"
+    assert _type_fix("enrollment_date", "timestamp", "date") == "CAST(`enrollment_date` AS DATE)"
+    assert _type_fix("enrollment_date", "string", "date") == "TRY_CAST(`enrollment_date` AS DATE)"
+    assert _type_fix("enrollment_date", "date", "date") is None
+    assert _type_fix("total_shipments", "bigint", "number") is None
+    assert _type_fix("refresh_date", "timestamp", "timestamp") is None
 
 
 if __name__ == "__main__":
