@@ -24,7 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from ia_backend.ai import claude_service as cs  # noqa: E402
 from ia_backend.ai.claude_service import ClaudeService  # noqa: E402
-from ia_backend.ai.dashboard_context import DashboardContext, describe  # noqa: E402
+from ia_backend.ai.dashboard_context import DashboardContext, describe, schema_reference  # noqa: E402
 from ia_backend.ai.genie_service import GenieService, statement_rows  # noqa: E402
 from ia_backend.ai.sql_guard import SqlRejected, prepare_sql  # noqa: E402
 from ia_backend.config import Settings  # noqa: E402
@@ -220,6 +220,16 @@ def test_context_has_kpis_for_the_page_filters_and_hides_patient_filters():
     east = sum(r["new_ptnt_written"] for r in ROWS if r["enrolling_hcp_region"] == "East")
     assert "Region: East" in text and "P0001" not in text and "not shared" in text
     assert f"{east:,.0f}" in text  # KPI computed with the region filter, without the patient filter
+
+
+def test_claude_is_told_the_configured_table_name():
+    table = "workspace.default.sample_data_attruby"
+    reference = schema_reference(InsightAcceleratorService(WarehouseStandIn(ROWS), Settings(source_table=table)))
+    assert f"FROM {table} AS source" in reference
+    # The SQL the reference tells Claude to write is accepted by the guard for that table.
+    sql = f"SELECT COUNT(DISTINCT crx_ptnt_id) AS patients FROM {table} AS source"
+    assert "FROM (SELECT 1) AS source" in prepare_sql(sql, table, "(SELECT 1)", 200)
+    assert all("attruby_ia" not in json.dumps(tool) for tool in cs.TOOLS)
 
 
 def test_unconfigured_claude_says_what_to_set():

@@ -113,7 +113,7 @@ def _coerce(dim: Dimension, value: Any) -> Any:
 class QueryBuilder:
     def __init__(self, model: SemanticModel, source_from: str):
         self.model = model
-        self.source_from = source_from  # e.g. "`workspace`.`default`.`attruby_ia` AS source"
+        self.source_from = source_from  # e.g. "`workspace`.`default`.`sample_data_attruby` AS source"
 
     # ------------------------------------------------------------------ #
     def aggregate(self, measures: Iterable[str] = (), dimensions: Iterable[str] = (),

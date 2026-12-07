@@ -101,7 +101,7 @@ TOOLS = [
         "function": {
             "name": "execute_databricks_sql",
             "description": (
-                "Run one read-only Databricks SQL SELECT on the dashboard's source table (attruby_ia). "
+                "Run one read-only Databricks SQL SELECT on the dashboard's source table (named in the system prompt). "
                 "Other tables, writes, * and protected identifier columns (except inside COUNT) are rejected. "
                 f"At most {MAX_ROWS} rows are returned."),
             "parameters": {

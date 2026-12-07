@@ -13,7 +13,7 @@ import { ASSISTANTS, ASSISTANT_IDS, type AssistantId } from './components/ai/ass
 const PAGES = { About, Summary, 'Detailed Table View': DetailedTable, Charts } as const;
 type PageName = keyof typeof PAGES;
 
-/** When attruby_ia was last loaded (MAX(refresh_date)). */
+/** When sample_data_attruby was last loaded (MAX(refresh_date)). */
 function RefreshDate() {
   const refresh = useApi('refresh-date', () => api.kpis(['data_refresh_date']));
   const text = refresh.loading ? '…'

@@ -1,7 +1,7 @@
 # LGMD Insight Accelerator – Backend
 
 Python backend that serves the Insight Accelerator dashboard from
-`workspace.default.attruby_ia`, using the same dimensions and measures as the
+`workspace.default.sample_data_attruby`, using the same dimensions and measures as the
 Databricks metric view (originally migrated from `Insight Accelerator.pbit`).
 It exposes a REST API (FastAPI) and can also be imported directly by a Dash,
 Streamlit or notebook frontend.
@@ -44,7 +44,7 @@ uvicorn main:app --reload
 
 Open http://localhost:8000/docs for interactive API docs, and hit
 `GET /api/health/db` first: it checks the warehouse connection and reports any
-columns the model expects that `attruby_ia` doesn't have.
+columns the model expects that `sample_data_attruby` doesn't have.
 
 Run the tests (no Databricks needed): `python tests/test_backend.py` or `pytest tests`.
 
@@ -149,7 +149,7 @@ trend = service.trend("first_fill", "month").to_dataframe()
    folder with `Backend/app.yaml` also works, but then there is no dashboard.)
 2. Add a SQL warehouse resource with key `sql-warehouse` (permission: Can use).
 3. Grant the app's service principal `USE CATALOG` on `workspace`, `USE SCHEMA`
-   on `workspace.default` and `SELECT` on `workspace.default.attruby_ia`.
+   on `workspace.default` and `SELECT` on `workspace.default.sample_data_attruby`.
 
 `app.yaml` starts the app; host and credentials are injected automatically,
 so no token is needed.
@@ -191,7 +191,7 @@ Setup:
 | `DATABRICKS_SERVER_HOSTNAME` / `DATABRICKS_HOST` | – | warehouse host |
 | `DATABRICKS_HTTP_PATH` / `DATABRICKS_WAREHOUSE_ID` | – | one of the two |
 | `DATABRICKS_TOKEN` | – | if empty, Databricks SDK auth is used |
-| `IA_SOURCE_TABLE` | `workspace.default.attruby_ia` | |
+| `IA_SOURCE_TABLE` | `workspace.default.sample_data_attruby` | |
 | `IA_CACHE_TTL_SECONDS` | 300 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |
@@ -202,12 +202,12 @@ Setup:
 
 - **Calculated columns.** The metric view's source view materialized four DAX
   columns (`SP_Start_60d_threshold`, `SP_Start_60d_include_rule`,
-  `EnrollmentQuarterStartDate`, `FFQuarterStartDate`). If `attruby_ia` has them
+  `EnrollmentQuarterStartDate`, `FFQuarterStartDate`). If `sample_data_attruby` has them
   they're used as-is; otherwise the backend computes them
   (`ia_backend/semantic_model.py`, `DERIVED_SOURCE_COLUMNS`). The threshold is
   computed as days from enrollment to today minus 1; if the DAX used
   `refresh_date` instead of today, change it there.
-- **Text-stored columns.** If `attruby_ia` stores numbers or dates as text with the
+- **Text-stored columns.** If `sample_data_attruby` stores numbers or dates as text with the
   literal `'null'` for missing values (typical of a CSV upload), the backend casts
   them to the model's type with `TRY_CAST` and turns `'null'` text into NULL.
   `GET /api/health/db` lists them under `text_columns_typed_in_backend`. Loading the

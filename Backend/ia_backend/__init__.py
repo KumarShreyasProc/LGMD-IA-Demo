@@ -1,4 +1,4 @@
-"""Insight Accelerator backend: the metric-view measures served from workspace.default.attruby_ia."""
+"""Insight Accelerator backend: the metric-view measures served from workspace.default.sample_data_attruby."""
 from .config import Settings
 from .db import DatabricksClient, QueryResult
 from .semantic_model import MODEL
