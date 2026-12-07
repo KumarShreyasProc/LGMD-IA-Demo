@@ -8,7 +8,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .errors import ConfigError, DatabaseError, QueryError
+from .errors import AIError, ConfigError, DatabaseError, QueryError
 from .service import InsightAcceleratorService
 
 router = APIRouter(prefix="/api", tags=["Insight Accelerator"])
@@ -145,6 +145,10 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DatabaseError)
     async def _database_error(_: Request, exc: DatabaseError):
         return JSONResponse(status_code=502, content={"error": "databricks_error", "detail": str(exc)})
+
+    @app.exception_handler(AIError)
+    async def _ai_error(_: Request, exc: AIError):
+        return JSONResponse(status_code=502, content={"error": "assistant_error", "detail": str(exc)})
 
     @app.exception_handler(ConfigError)
     async def _config_error(_: Request, exc: ConfigError):

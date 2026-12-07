@@ -6,6 +6,9 @@ import { Charts } from './pages/Charts';
 import { api, byName, formatValue, useApi } from './data/api';
 import { forgetSavedState, useFilters } from './state/filters';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AIChatDrawer } from './components/ai/AIChatDrawer';
+import { AssistantIcon } from './components/ai/AssistantIcon';
+import { ASSISTANTS, ASSISTANT_IDS, type AssistantId } from './components/ai/assistants';
 
 const PAGES = { About, Summary, 'Detailed Table View': DetailedTable, Charts } as const;
 type PageName = keyof typeof PAGES;
@@ -32,13 +35,22 @@ function ClearAllFilters() {
 
 export default function App() {
   const [page, setPage] = useState<PageName>('Summary');
+  const [ai, setAi] = useState<{ open: boolean; active: AssistantId }>({ open: false, active: 'genie' });
   const Current = PAGES[page];
+  // A header button opens the drawer on its assistant; clicking it again while showing closes it.
+  const launch = (id: AssistantId) => setAi((s) => ({ open: !(s.open && s.active === id), active: id }));
   return (
     <div className="shell">
       <header className="top">
         <img className="brand" src="/bridgebio-logo.png" alt="BridgeBio" />
         <h1>LGMD Insights Accelerator</h1>
-        <span />
+        <div className="ai-launch">
+          {ASSISTANT_IDS.map((id) => (
+            <button key={id} type="button" aria-expanded={ai.open && ai.active === id} aria-controls="ai-drawer" onClick={() => launch(id)}>
+              <AssistantIcon id={id} small /> <span className="ask">Ask </span>{ASSISTANTS[id].name}
+            </button>
+          ))}
+        </div>
       </header>
       <div className="body">
         <aside className="side">
@@ -59,6 +71,10 @@ export default function App() {
           </ErrorBoundary>
         </main>
       </div>
+      <ErrorBoundary what="the AI assistant">
+        <AIChatDrawer open={ai.open} page={page} active={ai.active}
+          onSwitch={(id) => setAi({ open: true, active: id })} onClose={() => setAi((s) => ({ ...s, open: false }))} />
+      </ErrorBoundary>
     </div>
   );
 }

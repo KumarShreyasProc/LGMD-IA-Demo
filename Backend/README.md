@@ -21,8 +21,15 @@ Backend/
 │   ├── db.py                Databricks SQL connection pool + result cache
 │   ├── api.py               REST routes
 │   ├── config.py            settings from env vars
-│   └── errors.py
-└── tests/test_backend.py    offline tests (SQLite) – checks every measure's math
+│   ├── errors.py
+│   └── ai/                  Ask Genie / Ask Claude (see "AI assistants")
+│       ├── genie_service.py     Genie Conversation API
+│       ├── claude_service.py    Claude on Databricks Model Serving + tool loop
+│       ├── sql_guard.py         validation of Claude's SQL
+│       ├── dashboard_context.py what Claude is told about the dashboard
+│       ├── jobs.py              background answers the browser polls
+│       └── routes.py            /api/ai/*
+└── tests/                   offline tests (SQLite): test_backend.py (every measure's math), test_ai.py
 ```
 
 ## Quick start (local)
@@ -147,6 +154,36 @@ trend = service.trend("first_fill", "month").to_dataframe()
 `app.yaml` starts the app; host and credentials are injected automatically,
 so no token is needed.
 
+## AI assistants (Ask Genie / Ask Claude)
+
+Two header buttons open a right-hand drawer. Both assistants run **inside Databricks** with the
+app's own credentials (the token locally, the app's service principal when deployed); no data or
+credential is sent to any other service.
+
+| | Ask Genie | Ask Claude |
+|---|---|---|
+| Runs on | the Genie Space `GENIE_SPACE_ID` (Genie Conversation API) | the Model Serving endpoint `CLAUDE_MODEL_ENDPOINT` (Databricks-hosted Claude, Foundation Model chat API) |
+| SQL | written and run by Genie on the Space's warehouse | two backend tools: `query_dashboard_metrics` (the dashboard's semantic model) and `execute_databricks_sql` (checked by `ai/sql_guard.py`, run on the existing `DatabricksClient`) |
+| Endpoints | `POST /api/ai/genie/chat`, `GET /api/ai/genie/conversations/{c}/messages/{m}` | `POST /api/ai/claude/chat`, `GET /api/ai/claude/jobs/{id}` |
+
+`GET /api/ai/health` says which assistant is configured. Answers can take longer than a Databricks
+App request may stay open, so each call returns `{"status": "running", ...}` after ~15 s and the
+browser polls until `"status": "done"`. There is no browser-facing SQL endpoint.
+
+Claude's SQL guard (parsed with sqlglot): one read-only SELECT; only the source table (rewritten to
+the same typed source the dashboard queries); no writes, DDL, commands, `*`, other tables, file
+paths, time travel, or functions that read secrets/files/network or call models; protected identifier
+columns (`PROTECTED_COLUMNS`: patient IDs, year of birth, gender, HCP NPI/address/zip) only inside
+`COUNT(...)`; at most 200 rows; 120 s warehouse statement timeout (set on a separate small connection pool, never on the dashboard's). At most
+8 tool calls per question. Logs record tool name, row count, duration and a SQL hash, not results.
+
+Setup:
+1. App resources: **Genie space** (key `genie-space`, Can run) and **Serving endpoint** (key
+   `claude-endpoint`, Can query), plus the existing `sql-warehouse`.
+2. Grant the app's service principal access to the Genie Space's tables (USE CATALOG/SCHEMA, SELECT)
+   and Can use on the Genie Space's warehouse.
+3. Locally, set `GENIE_SPACE_ID` and `CLAUDE_MODEL_ENDPOINT` in `.env`.
+
 ## Configuration
 
 | Variable | Default | Notes |
@@ -158,6 +195,8 @@ so no token is needed.
 | `IA_CACHE_TTL_SECONDS` | 300 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |
+| `GENIE_SPACE_ID` | – | Ask Genie's Genie Space (app resource `genie-space`) |
+| `CLAUDE_MODEL_ENDPOINT` | – | Ask Claude's Databricks serving endpoint (app resource `claude-endpoint`) |
 
 ## Things to verify against the native dashboard
 

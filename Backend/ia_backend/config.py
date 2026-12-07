@@ -28,6 +28,8 @@ class Settings:
     cache_ttl_seconds: int = 300
     pool_size: int = 4
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
+    genie_space_id: str = ""          # Ask Genie: the Genie Space to query
+    claude_endpoint: str = ""         # Ask Claude: Databricks Model Serving endpoint (Databricks-hosted Claude)
 
     def __post_init__(self) -> None:
         if not _TABLE_RE.match(self.source_table):
@@ -51,7 +53,13 @@ class Settings:
             cache_ttl_seconds=int(os.getenv("IA_CACHE_TTL_SECONDS", "300")),
             pool_size=max(1, int(os.getenv("IA_POOL_SIZE", "4"))),
             cors_origins=origins or ["*"],
+            genie_space_id=os.getenv("GENIE_SPACE_ID", "").strip(),
+            claude_endpoint=os.getenv("CLAUDE_MODEL_ENDPOINT", "").strip(),
         )
+
+    @property
+    def workspace_url(self) -> str:
+        return f"https://{self.server_hostname}" if self.server_hostname else ""
 
     @property
     def quoted_source_table(self) -> str:
