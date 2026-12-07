@@ -1,1 +1,11 @@
--r Backend/requirements.txt
+# Databricks Apps installs this file (and skips installing when it is unchanged), so the
+# dependency list lives here rather than behind an -r include.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+databricks-sql-connector[pyarrow]>=3.1
+databricks-sdk>=0.30
+python-dotenv>=1.0
+# optional: QueryResult.to_dataframe() for Dash / Streamlit / notebooks
+pandas>=2.0
+# Ask Claude: parses and validates the assistant's SQL before it runs (pinned to one major: its API changes between majors)
+sqlglot>=30,<31
