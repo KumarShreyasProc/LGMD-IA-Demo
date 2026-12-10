@@ -1,7 +1,6 @@
 import type { ChatMessage } from './useAIChats';
 import { Markdown } from './Markdown';
-import { SQLCodeBlock } from './SQLCodeBlock';
-import { QueryResultsTable } from './QueryResultsTable';
+import { QueryResult } from './QueryResult';
 
 /** One message: the user's question, an answer (with any SQL and results), or an error. */
 export function AIChatMessage({ message, onAsk, canAsk }: {
@@ -19,11 +18,8 @@ export function AIChatMessage({ message, onAsk, canAsk }: {
     <div className="ai-msg assistant">
       <Markdown text={message.text} />
       {message.queries?.map((q, i) => (
-        <section key={i} className="ai-query">
-          <h4>{q.title ?? (message.queries!.length > 1 ? `Query ${i + 1}` : 'Query')}</h4>
-          {q.sql && <SQLCodeBlock code={q.sql} />}
-          {q.error ? <p className="error">The query failed: {q.error}</p> : <QueryResultsTable query={q} />}
-        </section>
+        <QueryResult key={i} query={q} question={message.question}
+          title={q.title ?? (message.queries!.length > 1 ? `Query ${i + 1}` : 'Query')} />
       ))}
       {!!message.suggestions?.length && (
         <div className="ai-suggestions" aria-label="Suggested follow-up questions">

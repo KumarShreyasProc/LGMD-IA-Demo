@@ -1,11 +1,11 @@
-// Right-hand drawer shared by Ask Genie and Ask Claude. It stays mounted while the app is open, so
+// Right-hand drawer for the AI assistants (SHOWN_ASSISTANTS). It stays mounted while the app is open, so
 // conversations and unsent drafts survive closing it and switching assistants. It is not modal: the
 // dashboard behind it keeps working.
 import { useEffect, useId, useRef, useState } from 'react';
 import type { PageId } from '../../config/model';
 import type { AIDashboardContext } from '../../data/api';
 import { pageFilters, useFilters } from '../../state/filters';
-import { ASSISTANTS, ASSISTANT_IDS, type AssistantId } from './assistants';
+import { ASSISTANTS, SHOWN_ASSISTANTS, type AssistantId } from './assistants';
 import { useAIChats } from './useAIChats';
 import { AIChatMessages } from './AIChatMessages';
 import { AIChatInput } from './AIChatInput';
@@ -74,14 +74,16 @@ export function AIChatDrawer({ open, page, active, onSwitch, onClose }: {
         </button>
         <button type="button" className="ai-close" aria-label="Close assistant" onClick={onClose}>✕</button>
       </header>
-      <div className="ai-tabs segmented" role="tablist" aria-label="Assistant">
-        {ASSISTANT_IDS.map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={id === active} className={id === active ? 'on' : ''} onClick={() => onSwitch(id)}>
-            <AssistantIcon id={id} small /> {ASSISTANTS[id].name}
-            {chats[id].loading && id !== active && <span className="ai-tab-busy" title="Working on an answer" />}
-          </button>
-        ))}
-      </div>
+      {SHOWN_ASSISTANTS.length > 1 && (
+        <div className="ai-tabs segmented" role="tablist" aria-label="Assistant">
+          {SHOWN_ASSISTANTS.map((id) => (
+            <button key={id} type="button" role="tab" aria-selected={id === active} className={id === active ? 'on' : ''} onClick={() => onSwitch(id)}>
+              <AssistantIcon id={id} small /> {ASSISTANTS[id].name}
+              {chats[id].loading && id !== active && <span className="ai-tab-busy" title="Working on an answer" />}
+            </button>
+          ))}
+        </div>
+      )}
       <AIChatMessages assistant={assistant} chat={chat} onAsk={ask} />
       <AIChatInput ref={input} name={assistant.name} value={drafts[active]} busy={chat.loading}
         onChange={(v) => setDrafts((d) => ({ ...d, [active]: v }))} onSend={() => ask(drafts[active])} />

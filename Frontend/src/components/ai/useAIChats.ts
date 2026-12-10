@@ -9,6 +9,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;            // user: plain text; assistant: Markdown
+  question?: string;       // assistant: the question it answers (e.g. whether a chart was asked for)
   queries?: AIQuery[];
   suggestions?: string[];
   error?: boolean;         // the request failed: `text` is the error
@@ -49,7 +50,10 @@ export function useAIChats() {
     try {
       const res = await ASSISTANTS[assistant].send(question, chat, controller.signal, context);
       conversationId = res.conversation_id;
-      reply = { id: uid(), role: 'assistant', text: res.answer || '_No answer was returned._', queries: res.queries ?? [], suggestions: res.suggested_questions };
+      reply = {
+        id: uid(), role: 'assistant', text: res.answer || '_No answer was returned._', question,
+        queries: res.queries ?? [], suggestions: res.suggested_questions,
+      };
     } catch (err) {
       if (controller.signal.aborted) return; // the conversation was reset
       reply = { id: uid(), role: 'assistant', error: true, text: err instanceof Error ? err.message : String(err) };

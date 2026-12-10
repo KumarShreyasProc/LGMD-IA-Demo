@@ -1,18 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCopyStatus } from './useCopyStatus';
 
 /** A code block (SQL by default) with a Copy button. */
 export function SQLCodeBlock({ code, language = 'SQL' }: { code: string; language?: string }) {
-  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
-  useEffect(() => {
-    if (status === 'idle') return;
-    const t = setTimeout(() => setStatus('idle'), 1800);
-    return () => clearTimeout(t);
-  }, [status]);
-
-  const copy = () => {
-    if (!navigator.clipboard) return setStatus('failed');
-    navigator.clipboard.writeText(code).then(() => setStatus('copied'), () => setStatus('failed'));
-  };
+  const [status, run] = useCopyStatus();
+  const copy = () => run(() => (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject()));
 
   return (
     <div className="ai-code">

@@ -16,12 +16,16 @@ export function AIChatMessages({ assistant, chat, onAsk }: { assistant: Assistan
       {chat.messages.length === 0 && (
         <div className="ai-empty">
           <p>{assistant.intro}</p>
-          <p className="muted">Try asking:</p>
-          <div className="ai-suggestions">
-            {assistant.starters.map((s) => (
-              <button key={s} type="button" className="chip" onClick={() => onAsk(s)}>{s}</button>
-            ))}
-          </div>
+          {assistant.starters.map((group) => (
+            <div key={group.label} className="ai-starters" role="group" aria-label={group.label}>
+              <p className="ai-starters-label">{group.label}</p>
+              <div className="ai-suggestions">
+                {group.questions.map((s) => (
+                  <button key={s} type="button" className="chip" onClick={() => onAsk(s)}>{s}</button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       )}
       {chat.messages.map((m) => <AIChatMessage key={m.id} message={m} onAsk={onAsk} canAsk={!chat.loading} />)}

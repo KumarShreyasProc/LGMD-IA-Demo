@@ -8,7 +8,7 @@ import { forgetSavedState, useFilters } from './state/filters';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AIChatDrawer } from './components/ai/AIChatDrawer';
 import { AssistantIcon } from './components/ai/AssistantIcon';
-import { ASSISTANTS, ASSISTANT_IDS, type AssistantId } from './components/ai/assistants';
+import { ASSISTANTS, SHOWN_ASSISTANTS, type AssistantId } from './components/ai/assistants';
 
 const PAGES = { About, Summary, 'Detailed Table View': DetailedTable, Charts } as const;
 type PageName = keyof typeof PAGES;
@@ -45,7 +45,7 @@ export default function App() {
         <img className="brand" src="/bridgebio-logo.png" alt="BridgeBio" />
         <h1>LGMD Insights Accelerator</h1>
         <div className="ai-launch">
-          {ASSISTANT_IDS.map((id) => (
+          {SHOWN_ASSISTANTS.map((id) => (
             <button key={id} type="button" aria-expanded={ai.open && ai.active === id} aria-controls="ai-drawer" onClick={() => launch(id)}>
               <AssistantIcon id={id} small /> <span className="ask">Ask </span>{ASSISTANTS[id].name}
             </button>
