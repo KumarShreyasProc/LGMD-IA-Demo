@@ -12,7 +12,6 @@ from fastapi.staticfiles import StaticFiles
 
 from ia_backend.ai import WorkspaceClients
 from ia_backend.ai.claude_service import ClaudeService
-from ia_backend.ai.genie_service import GenieService
 from ia_backend.ai.jobs import JobStore
 from ia_backend.ai.routes import AIServices, router as ai_router
 from ia_backend.api import register_error_handlers, router
@@ -52,9 +51,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_
     client = DatabricksClient(settings)
     service = InsightAcceleratorService(client, settings)
     workspace = WorkspaceClients(settings)
-    ai = AIServices(genie=GenieService(workspace, settings.genie_space_id),
-                    claude=ClaudeService(workspace, settings.claude_endpoint, service),
-                    jobs=JobStore())
+    ai = AIServices(claude=ClaudeService(workspace, settings.claude_endpoint, service), jobs=JobStore())
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

@@ -36,7 +36,7 @@ export function AIChatDrawer({ open, page, active, onSwitch, onClose }: {
 }) {
   const { chats, send, reset } = useAIChats();
   const dashboardContext = useDashboardContext(page);
-  const [drafts, setDrafts] = useState<Record<AssistantId, string>>({ genie: '', claude: '' });
+  const [drafts, setDrafts] = useState<Record<AssistantId, string>>({ claude: '' });
   const input = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<Element | null>(null);
   const headingId = useId();

@@ -1,8 +1,8 @@
-"""Ask Genie / Ask Claude: AI assistants that stay inside the Databricks workspace.
+"""Ask Claude: an AI assistant that stays inside the Databricks workspace.
 
-Both use the app's existing Databricks credentials (DATABRICKS_TOKEN locally, the Databricks App's
-service principal when deployed): Genie through the Genie Conversation API, Claude through a
-Databricks Model Serving endpoint hosting Claude. No data or credential goes to any other service.
+It uses the app's existing Databricks credentials (DATABRICKS_TOKEN locally, the Databricks App's
+service principal when deployed) to call a Databricks Model Serving endpoint hosting Claude.
+No data or credential goes to any other service.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from ..errors import AIError, ConfigError
 
 __all__ = ["AIError", "WorkspaceClients"]
 
-_HTTP_TIMEOUT_SECONDS = 300  # one model or Genie call; the browser polls, so this is not a page wait
+_HTTP_TIMEOUT_SECONDS = 300  # one model call; the browser polls, so this is not a page wait
 
 
 class WorkspaceClients:

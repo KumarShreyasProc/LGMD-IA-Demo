@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 
 from .claude_service import ClaudeService
 from .dashboard_context import DashboardContext
-from .genie_service import GenieService
 from .jobs import JobStore
 
 router = APIRouter(prefix="/api/ai", tags=["AI assistants"])
@@ -21,7 +20,6 @@ _ID = r"^[A-Za-z0-9_-]{1,100}$"
 
 @dataclass
 class AIServices:
-    genie: GenieService
     claude: ClaudeService
     jobs: JobStore
 
@@ -33,11 +31,6 @@ def _ai(request: Request) -> AIServices:
 def _user(request: Request) -> str:
     """Databricks Apps signs users in and forwards who they are; locally there is no header."""
     return request.headers.get("x-forwarded-email") or request.headers.get("x-forwarded-user") or "local"
-
-
-class GenieChat(BaseModel):
-    question: str = Field(min_length=1, max_length=4000)
-    conversation_id: str | None = Field(None, pattern=_ID)
 
 
 class HistoryTurn(BaseModel):
@@ -54,18 +47,7 @@ class ClaudeChat(BaseModel):
 @router.get("/health")
 def health(request: Request):
     """Which assistants are configured (no IDs or secrets are returned)."""
-    ai = _ai(request)
-    return {"genie": {"configured": ai.genie.configured}, "claude": {"configured": ai.claude.configured}}
-
-
-@router.post("/genie/chat")
-def genie_chat(body: GenieChat, request: Request):
-    return _ai(request).genie.ask(body.question.strip(), body.conversation_id)
-
-
-@router.get("/genie/conversations/{conversation_id}/messages/{message_id}")
-def genie_message(request: Request, conversation_id: str = Path(pattern=_ID), message_id: str = Path(pattern=_ID)):
-    return _ai(request).genie.poll(conversation_id, message_id)
+    return {"claude": {"configured": _ai(request).claude.configured}}
 
 
 @router.post("/claude/chat")

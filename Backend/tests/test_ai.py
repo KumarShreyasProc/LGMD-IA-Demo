@@ -1,10 +1,9 @@
 """
-Offline tests for Ask Genie / Ask Claude (no Databricks, no model):
+Offline tests for Ask Claude (no Databricks, no model):
 
 * sql_guard: what Claude's SQL may and may not do;
 * the Claude tool loop against a scripted fake model endpoint, with tools running on the SQLite
   stand-in for the warehouse from test_backend;
-* Genie reply parsing against a fake Genie API;
 * the /api/ai routes (start + poll, per-user jobs, unconfigured assistants).
 
 Run:  python -m pytest tests
@@ -25,10 +24,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from ia_backend.ai import claude_service as cs  # noqa: E402
 from ia_backend.ai.claude_service import ClaudeService  # noqa: E402
 from ia_backend.ai.dashboard_context import DashboardContext, describe, schema_reference  # noqa: E402
-from ia_backend.ai.genie_service import GenieService, statement_rows  # noqa: E402
 from ia_backend.ai.sql_guard import SqlRejected, prepare_sql  # noqa: E402
 from ia_backend.config import Settings  # noqa: E402
-from ia_backend.errors import AIError, ConfigError  # noqa: E402
+from ia_backend.errors import ConfigError  # noqa: E402
 from ia_backend.service import InsightAcceleratorService  # noqa: E402
 from test_backend import ROWS, SqliteClient  # noqa: E402
 
@@ -239,108 +237,14 @@ def test_unconfigured_claude_says_what_to_set():
         claude.answer("hi", [], DashboardContext())
 
 
-# ---- Genie ------------------------------------------------------------------------------ #
-class _Obj:
-    def __init__(self, d):
-        self.d = d
-
-    def as_dict(self):
-        return self.d
-
-
-class FakeGenie:
-    def __init__(self, statuses, attachments=None, result=None):
-        self.statuses = list(statuses)
-        self.attachments = attachments or []
-        self.result = result or {}
-        self.calls: list[str] = []
-
-    def get(self):
-        return self
-
-    @property
-    def genie(self):
-        return self
-
-    def start_conversation(self, space_id, content):
-        self.calls.append("start")
-        return type("W", (), {"conversation_id": "conv1", "message_id": "msg1"})()
-
-    def create_message(self, space_id, conversation_id, content):
-        self.calls.append(f"follow-up:{conversation_id}")
-        return type("W", (), {"conversation_id": conversation_id, "message_id": "msg2"})()
-
-    def get_message(self, space_id, conversation_id, message_id):
-        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
-        msg = {"conversation_id": conversation_id, "message_id": message_id, "status": status}
-        if status == "COMPLETED":
-            msg["attachments"] = self.attachments
-        if status == "FAILED":
-            msg["error"] = {"error": "warehouse stopped"}
-        return _Obj(msg)
-
-    def get_message_attachment_query_result(self, **_):
-        return _Obj({"statement_response": self.result})
-
-
-GENIE_ATTACHMENTS = [
-    {"attachment_id": "a1", "query": {"title": "Patients by region", "query": "SELECT region, COUNT(*) FROM t GROUP BY 1",
-                                      "description": "Counts patients"}},
-    {"attachment_id": "a2", "text": {"content": "East has the most patients."}},
-    {"suggested_questions": {"questions": ["And by month?"]}},
-]
-GENIE_RESULT = {
-    "manifest": {"schema": {"columns": [{"name": "region", "type_name": "STRING"}, {"name": "n", "type_name": "LONG"},
-                                        {"name": "share", "type_name": "DOUBLE"}]}, "total_row_count": 2},
-    "result": {"data_array": [["East", "12", "0.6"], ["West", "8", "0.4"]]},
-}
-
-
-def test_genie_answer_with_sql_results_and_suggestions():
-    fake = FakeGenie(["SUBMITTED", "EXECUTING_QUERY", "COMPLETED"], GENIE_ATTACHMENTS, GENIE_RESULT)
-    genie = GenieService(fake, "space1")
-    reply = genie.ask("Patients by region?", None)
-    assert fake.calls == ["start"]
-    assert reply["status"] == "done" and reply["conversation_id"] == "conv1"
-    assert reply["answer"] == "East has the most patients."
-    q = reply["queries"][0]
-    assert q["sql"].startswith("SELECT region") and q["rows"][0] == {"region": "East", "n": 12, "share": 0.6}
-    assert reply["suggested_questions"] == ["And by month?"]
-
-    genie.ask("And by month?", "conv1")
-    assert fake.calls[-1] == "follow-up:conv1"
-
-
-def test_genie_still_running_returns_ids_to_poll():
-    genie = GenieService(FakeGenie(["ASKING_AI"]), "space1")
-    started = time.monotonic()
-    reply = genie.poll("conv1", "msg1", wait_seconds=0.5)
-    assert reply == {"status": "running", "conversation_id": "conv1", "message_id": "msg1", "progress": "ASKING_AI"}
-    assert time.monotonic() - started < 2
-
-
-def test_genie_failure_and_missing_config():
-    with pytest.raises(AIError, match="warehouse stopped"):
-        GenieService(FakeGenie(["FAILED"]), "space1").poll("c", "m")
-    with pytest.raises(ConfigError, match="GENIE_SPACE_ID"):
-        GenieService(FakeGenie(["COMPLETED"]), "").ask("hi", None)
-
-
-def test_statement_rows_caps_and_reports_truncation():
-    out = statement_rows(GENIE_RESULT, max_rows=1)
-    assert out["rows"] == [{"region": "East", "n": 12, "share": 0.6}] and out["row_count"] == 2 and out["truncated"]
-
-
 # ---- routes ----------------------------------------------------------------------------- #
-def _app(claude_answer=None, genie=None):
+def _app(claude_answer=None):
     from main import create_app
 
     app = create_app(Settings(), frontend_dist=pathlib.Path("does-not-exist"))
     if claude_answer:
         app.state.ai.claude.answer = claude_answer
         app.state.ai.claude.endpoint = "claude-test"
-    if genie:
-        app.state.ai.genie = genie
     return TestClient(app)
 
 
@@ -369,13 +273,12 @@ def test_routes_start_and_poll_a_claude_answer_per_user(monkeypatch):
 
 
 def test_routes_report_configuration_and_errors():
-    client = _app(genie=GenieService(FakeGenie(["COMPLETED"]), ""))
-    assert client.get("/api/ai/health").json() == {"genie": {"configured": False}, "claude": {"configured": False}}
-    res = client.post("/api/ai/genie/chat", json={"question": "hi"})
-    assert res.status_code == 500 and "GENIE_SPACE_ID" in res.json()["detail"]
+    client = _app()
+    assert client.get("/api/ai/health").json() == {"claude": {"configured": False}}
     res = client.post("/api/ai/claude/chat", json={"question": "hi"})
     assert res.status_code == 500 and "CLAUDE_MODEL_ENDPOINT" in res.json()["detail"]
-    assert client.post("/api/ai/genie/chat", json={"question": "hi", "conversation_id": "../x"}).status_code == 422
+    assert client.post("/api/ai/claude/chat", json={"question": ""}).status_code == 422
+    assert client.get("/api/ai/claude/jobs/..%2Fx").status_code in (404, 422)
     assert client.post("/api/ai/claude/sql-tool", json={"sql": "SELECT 1"}).status_code in (404, 405)  # no SQL endpoint
 
 

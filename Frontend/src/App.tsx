@@ -35,7 +35,7 @@ function ClearAllFilters() {
 
 export default function App() {
   const [page, setPage] = useState<PageName>('Summary');
-  const [ai, setAi] = useState<{ open: boolean; active: AssistantId }>({ open: false, active: 'genie' });
+  const [ai, setAi] = useState<{ open: boolean; active: AssistantId }>({ open: false, active: 'claude' });
   const Current = PAGES[page];
   // A header button opens the drawer on its assistant; clicking it again while showing closes it.
   const launch = (id: AssistantId) => setAi((s) => ({ open: !(s.open && s.active === id), active: id }));
@@ -44,13 +44,15 @@ export default function App() {
       <header className="top">
         <img className="brand" src="/bridgebio-logo.png" alt="BridgeBio" />
         <h1>LGMD Insights Accelerator</h1>
-        <div className="ai-launch">
-          {SHOWN_ASSISTANTS.map((id) => (
-            <button key={id} type="button" aria-expanded={ai.open && ai.active === id} aria-controls="ai-drawer" onClick={() => launch(id)}>
-              <AssistantIcon id={id} small /> <span className="ask">Ask </span>{ASSISTANTS[id].name}
-            </button>
-          ))}
-        </div>
+        {SHOWN_ASSISTANTS.length > 0 && (
+          <div className="ai-launch">
+            {SHOWN_ASSISTANTS.map((id) => (
+              <button key={id} type="button" aria-expanded={ai.open && ai.active === id} aria-controls="ai-drawer" onClick={() => launch(id)}>
+                <AssistantIcon id={id} small /> <span className="ask">Ask </span>{ASSISTANTS[id].name}
+              </button>
+            ))}
+          </div>
+        )}
       </header>
       <div className="body">
         <aside className="side">

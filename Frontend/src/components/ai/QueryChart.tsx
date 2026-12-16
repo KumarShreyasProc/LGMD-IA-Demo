@@ -11,7 +11,7 @@ const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumF
 const legendText = (value: string) => <span style={{ color: INK }}>{value}</span>;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/** A Genie result drawn with the dashboard's chart palette and axis style. */
+/** A query result drawn with the dashboard's chart palette and axis style. */
 export function QueryChart({ spec }: { spec: ChartSpec }) {
   const value = (v: unknown) => display(v as Value, spec.valueKind);
   const tick = (v: number) => (spec.valueKind === 'percent' ? `${Math.round(v * 1000) / 10}%` : compact.format(v));

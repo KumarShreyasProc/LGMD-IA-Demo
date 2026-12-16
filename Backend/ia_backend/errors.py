@@ -10,7 +10,7 @@ class DatabaseError(RuntimeError):
 
 
 class AIError(RuntimeError):
-    """An AI assistant could not answer (Genie or the model serving endpoint failed). Maps to HTTP 502."""
+    """An AI assistant could not answer (the model serving endpoint failed). Maps to HTTP 502."""
 
 
 class ConfigError(RuntimeError):

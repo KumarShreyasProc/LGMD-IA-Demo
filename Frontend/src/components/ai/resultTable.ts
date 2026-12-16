@@ -10,7 +10,7 @@ export const isNumericKind = (k: ColumnKind) => NUMERIC_KINDS.includes(k);
 
 // Numbers that are labels, not amounts: shown without thousands separators and never charted as values.
 const CODE_NAME = /(?:^|[_\s])(?:id|npi|zip|code|pcn|yob|year)$/i;
-// Ratios Genie returns as fractions (0.42), shown as percentages.
+// Ratios returned as fractions (0.42), shown as percentages.
 const PERCENT_NAME = /pct|percent|rate|share|ratio|%/i;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)?$/;
@@ -92,7 +92,7 @@ export const csvRows = ({ kinds, rows }: ResultTable): string[][] =>
   rows.map((r) => r.map((v, i) => (v === null ? '' : kinds[i] === 'date' ? display(v, 'date') : String(v))));
 
 export const csvName = (title: string) =>
-  `genie-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'results'}.csv`;
+  `results-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'query'}.csv`;
 
 // ---- charts ------------------------------------------------------------------------------- //
 export type ChartKind = 'line' | 'column' | 'bar' | 'pie';
