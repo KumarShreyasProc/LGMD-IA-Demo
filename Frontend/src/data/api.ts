@@ -144,10 +144,10 @@ export function formatValue(value: Value | undefined, field?: FieldMeta): string
 
 export interface Loadable<T> { data?: T; error?: string; loading: boolean }
 
-// Browser-side cache of successful responses, keyed like useApi (same 5 minutes as the backend's
+// Browser-side cache of successful responses, keyed like useApi (same 15 minutes as the backend's
 // IA_CACHE_TTL_SECONDS). Going back to a selection seen recently shows its data at once instead of
 // "Loading…". Concurrent requests for one key share a single fetch. Errors are never cached.
-const CACHE_MS = 5 * 60 * 1000;
+const CACHE_MS = 15 * 60 * 1000;
 const CACHE_MAX = 300;
 const cache = new Map<string, { at: number; data?: unknown; pending?: Promise<unknown> }>();
 

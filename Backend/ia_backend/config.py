@@ -25,7 +25,7 @@ class Settings:
     http_path: str = ""
     token: str | None = None          # personal access token; if empty, Databricks SDK auth is used
     source_table: str = DEFAULT_SOURCE_TABLE
-    cache_ttl_seconds: int = 300
+    cache_ttl_seconds: int = 900
     pool_size: int = 4
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     claude_endpoint: str = ""         # Ask Claude: Databricks Model Serving endpoint (Databricks-hosted Claude)
@@ -49,7 +49,7 @@ class Settings:
             http_path=http_path,
             token=os.getenv("DATABRICKS_TOKEN") or None,
             source_table=os.getenv("IA_SOURCE_TABLE", DEFAULT_SOURCE_TABLE).strip(),
-            cache_ttl_seconds=int(os.getenv("IA_CACHE_TTL_SECONDS", "300")),
+            cache_ttl_seconds=int(os.getenv("IA_CACHE_TTL_SECONDS", "900")),
             pool_size=max(1, int(os.getenv("IA_POOL_SIZE", "4"))),
             cors_origins=origins or ["*"],
             claude_endpoint=os.getenv("CLAUDE_MODEL_ENDPOINT", "").strip(),

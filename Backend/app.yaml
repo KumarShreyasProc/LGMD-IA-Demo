@@ -8,4 +8,4 @@ env:
   - name: IA_SOURCE_TABLE
     value: workspace.default.sample_data_attruby
   - name: IA_CACHE_TTL_SECONDS
-    value: "300"
+    value: "900"

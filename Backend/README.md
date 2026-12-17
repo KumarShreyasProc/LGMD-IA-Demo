@@ -1,4 +1,4 @@
-# LGMD Insight Accelerator – Backend
+# Welgemda Insights Accelerator – Backend
 
 Python backend that serves the Insight Accelerator dashboard from
 `workspace.default.sample_data_attruby`, using the same dimensions and measures as the
@@ -190,7 +190,7 @@ Setup:
 | `DATABRICKS_HTTP_PATH` / `DATABRICKS_WAREHOUSE_ID` | – | one of the two |
 | `DATABRICKS_TOKEN` | – | if empty, Databricks SDK auth is used |
 | `IA_SOURCE_TABLE` | `workspace.default.sample_data_attruby` | |
-| `IA_CACHE_TTL_SECONDS` | 300 | 0 disables caching |
+| `IA_CACHE_TTL_SECONDS` | 900 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |
 | `CLAUDE_MODEL_ENDPOINT` | – | Ask Claude's Databricks serving endpoint (app resource `claude-endpoint`) |

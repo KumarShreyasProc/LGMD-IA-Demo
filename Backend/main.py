@@ -59,7 +59,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_
         ai.jobs.shutdown()
         client.close()
 
-    app = FastAPI(title="LGMD Insight Accelerator API", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Welgemda Insights Accelerator API", version="1.0.0", lifespan=lifespan)
     app.state.service = service
     app.state.ai = ai
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,

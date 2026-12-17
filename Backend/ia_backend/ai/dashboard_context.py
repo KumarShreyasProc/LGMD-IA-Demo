@@ -22,7 +22,7 @@ from ..errors import DatabaseError, QueryError
 from ..service import KPI_MEASURES, InsightAcceleratorService
 from .sql_guard import PROTECTED_COLUMNS
 
-DASHBOARD_NAME = "LGMD Insights Accelerator"
+DASHBOARD_NAME = "Welgemda Insights Accelerator"
 # The dashboard's KPI cards, minus refresh_timestamp (the time of the query, not of the data).
 CONTEXT_KPIS = [m for m in KPI_MEASURES if m != "refresh_timestamp"]
 

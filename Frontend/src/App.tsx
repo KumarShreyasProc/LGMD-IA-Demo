@@ -43,7 +43,7 @@ export default function App() {
     <div className="shell">
       <header className="top">
         <img className="brand" src="/bridgebio-logo.png" alt="BridgeBio" />
-        <h1>LGMD Insights Accelerator</h1>
+        <h1>Welgemda Insights Accelerator</h1>
         {SHOWN_ASSISTANTS.length > 0 && (
           <div className="ai-launch">
             {SHOWN_ASSISTANTS.map((id) => (
