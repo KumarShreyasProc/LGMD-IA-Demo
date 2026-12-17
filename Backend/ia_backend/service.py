@@ -16,8 +16,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable, Mapping
 
-from .config import Settings
+from .config import Settings, quote_table
 from .db import QueryResult
+from .errors import DatabaseError
 from .query_builder import QueryBuilder, SqlQuery, merge_filters, quote_ident
 from .semantic_model import DATE_BASES, DERIVED_SOURCE_COLUMNS, MODEL, SemanticModel
 
@@ -97,6 +98,7 @@ class InsightAcceleratorService:
         self.settings = settings
         self.model = model
         self.schema_info: dict | None = None
+        self._source_table: str | None = None
         self._builder: QueryBuilder | None = None
         self._lock = threading.Lock()
 
@@ -109,11 +111,30 @@ class InsightAcceleratorService:
                     self._builder = QueryBuilder(self.model, self._resolve_source())
         return self._builder
 
+    @property
+    def source_table(self) -> str:
+        """The table in use: the first of IA_SOURCE_TABLE's candidates that could be read."""
+        _ = self.builder
+        return self._source_table
+
     def _resolve_source(self) -> str:
-        """Inspect the table once: type text-stored columns, and compute the 4
-        calculated columns if it lacks them."""
-        table = self.settings.quoted_source_table
-        schema = self.client.query(f"SELECT * FROM {table} LIMIT 0", use_cache=False)
+        """Pick the first readable candidate table, then inspect it once: type text-stored
+        columns, and compute the 4 calculated columns if it lacks them."""
+        failures = []
+        for name in self.settings.source_tables:
+            try:
+                schema = self.client.query(f"SELECT * FROM {quote_table(name)} LIMIT 0", use_cache=False)
+            except DatabaseError as exc:  # not in this workspace, or no access: try the next one
+                failures.append(f"{name}: {exc}")
+                continue
+            if failures:
+                log.info("Using source table %s (not readable: %s)", name, "; ".join(failures))
+            self._source_table = name
+            return self._source_from(name, schema)
+        raise DatabaseError("None of the source tables in IA_SOURCE_TABLE could be read. " + " | ".join(failures))
+
+    def _source_from(self, name: str, schema: QueryResult) -> str:
+        table = quote_table(name)
         columns = schema.columns
         existing = {c.lower() for c in columns}
         to_derive = {n: e for n, e in DERIVED_SOURCE_COLUMNS.items() if n.lower() not in existing}
@@ -127,7 +148,7 @@ class InsightAcceleratorService:
         retyped = sorted(c for c in fixes if types[c] in _TEXT_TYPES and kinds[c.lower()] != "string")
         converted = sorted(c for c in fixes if types[c] not in _TEXT_TYPES)
         self.schema_info = {
-            "table": self.settings.source_table,
+            "table": name,
             "columns_found": len(columns),
             "computed_in_backend": sorted(to_derive),
             "text_columns_typed_in_backend": retyped,
@@ -135,14 +156,11 @@ class InsightAcceleratorService:
             "missing_columns": missing,
         }
         if missing:
-            log.warning("%s is missing columns used by the model: %s",
-                        self.settings.source_table, ", ".join(missing))
+            log.warning("%s is missing columns used by the model: %s", name, ", ".join(missing))
         if retyped:
-            log.warning("%s stores these columns as text; casting them in queries: %s",
-                        self.settings.source_table, ", ".join(retyped))
+            log.warning("%s stores these columns as text; casting them in queries: %s", name, ", ".join(retyped))
         if converted:
-            log.info("%s: converting these columns to the model's form in queries: %s",
-                     self.settings.source_table, ", ".join(converted))
+            log.info("%s: converting these columns to the model's form in queries: %s", name, ", ".join(converted))
 
         select_typed = None
         if fixes:
@@ -165,7 +183,8 @@ class InsightAcceleratorService:
     def meta(self) -> dict:
         return {
             **self.model.describe(),
-            "source_table": self.settings.source_table,
+            "source_table": self._source_table,  # None until the first query picks one
+            "source_table_candidates": self.settings.source_tables,
             "schema": self.schema_info,
             "defaults": {"kpi_measures": KPI_MEASURES, "chart_measures": CHART_MEASURES,
                          "slicers": SLICERS, "patient_columns": PATIENT_COLUMNS},

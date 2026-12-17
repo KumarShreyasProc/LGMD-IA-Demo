@@ -220,10 +220,12 @@ def test_context_has_kpis_for_the_page_filters_and_hides_patient_filters():
     assert f"{east:,.0f}" in text  # KPI computed with the region filter, without the patient filter
 
 
-def test_claude_is_told_the_configured_table_name():
-    table = "workspace.default.sample_data_attruby"
-    reference = schema_reference(InsightAcceleratorService(WarehouseStandIn(ROWS), Settings(source_table=table)))
-    assert f"FROM {table} AS source" in reference
+def test_claude_is_told_the_table_in_use():
+    # The first candidate is not in this workspace, so Claude is told about the second one.
+    table = "attruby_ia"
+    settings = Settings(source_table=f"catalog1.default.welgemda_sample_data,{table}")
+    reference = schema_reference(InsightAcceleratorService(WarehouseStandIn(ROWS), settings))
+    assert f"FROM {table} AS source" in reference and "welgemda" not in reference
     # The SQL the reference tells Claude to write is accepted by the guard for that table.
     sql = f"SELECT COUNT(DISTINCT crx_ptnt_id) AS patients FROM {table} AS source"
     assert "FROM (SELECT 1) AS source" in prepare_sql(sql, table, "(SELECT 1)", 200)

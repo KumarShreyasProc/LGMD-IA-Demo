@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 
 from .errors import ConfigError
 
-DEFAULT_SOURCE_TABLE = "workspace.default.sample_data_attruby"
+# Tried in order; the first one the app can read is used, so one deployment runs on either account.
+DEFAULT_SOURCE_TABLE = "workspace.default.sample_data_attruby,catalog1.default.welgemda_sample_data"
 _TABLE_RE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 
 
@@ -24,15 +25,18 @@ class Settings:
     server_hostname: str = ""
     http_path: str = ""
     token: str | None = None          # personal access token; if empty, Databricks SDK auth is used
-    source_table: str = DEFAULT_SOURCE_TABLE
+    source_table: str = DEFAULT_SOURCE_TABLE  # one table, or comma-separated candidates in order
     cache_ttl_seconds: int = 900
     pool_size: int = 4
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     claude_endpoint: str = ""         # Ask Claude: Databricks Model Serving endpoint (Databricks-hosted Claude)
 
     def __post_init__(self) -> None:
-        if not _TABLE_RE.match(self.source_table):
-            raise ConfigError(f"IA_SOURCE_TABLE '{self.source_table}' is not a valid table name.")
+        if not self.source_tables:
+            raise ConfigError("IA_SOURCE_TABLE is empty.")
+        for name in self.source_tables:
+            if not _TABLE_RE.match(name):
+                raise ConfigError(f"IA_SOURCE_TABLE '{name}' is not a valid table name.")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -60,8 +64,13 @@ class Settings:
         return f"https://{self.server_hostname}" if self.server_hostname else ""
 
     @property
-    def quoted_source_table(self) -> str:
-        return ".".join(f"`{part}`" for part in self.source_table.split("."))
+    def source_tables(self) -> list[str]:
+        """IA_SOURCE_TABLE's candidates, in the order they are tried."""
+        return [t.strip() for t in self.source_table.split(",") if t.strip()]
+
+
+def quote_table(name: str) -> str:
+    return ".".join(f"`{part}`" for part in name.split("."))
 
     def require_connection_settings(self) -> None:
         missing = [name for name, value in (

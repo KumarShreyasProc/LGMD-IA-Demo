@@ -21,7 +21,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from ia_backend.config import Settings  # noqa: E402
 from ia_backend.db import QueryResult  # noqa: E402
-from ia_backend.errors import QueryError  # noqa: E402
+from ia_backend.errors import DatabaseError, QueryError  # noqa: E402
 from ia_backend.semantic_model import MODEL  # noqa: E402
 from ia_backend.service import InsightAcceleratorService, _type_fix  # noqa: E402
 
@@ -114,7 +114,10 @@ class SqliteClient:
         params = {k: (v.isoformat() if isinstance(v, dt.date) else v) for k, v in (params or {}).items()}
         with self.lock:
             self.queries.append((sql, params))
-            cur = self.conn.execute(sql, params)
+            try:
+                cur = self.conn.execute(sql, params)
+            except sqlite3.Error as exc:  # like DatabricksClient, which raises DatabaseError
+                raise DatabaseError(str(exc)) from exc
             cols = [d[0] for d in cur.description]
             return QueryResult(cols, [dict(zip(cols, r)) for r in cur.fetchall()])
 
@@ -348,6 +351,24 @@ def test_missing_calculated_columns_are_computed():
     assert "DATE_TRUNC('QUARTER', first_fill_date)" in source
     assert sorted(svc.schema_info["computed_in_backend"]) == sorted(
         ["SP_Start_60d_threshold", "SP_Start_60d_include_rule", "EnrollmentQuarterStartDate", "FFQuarterStartDate"])
+
+
+def test_first_readable_source_table_is_used():
+    svc = InsightAcceleratorService(SqliteClient(ROWS[:5]), Settings(source_table="missing_table, attruby_ia"))
+    assert svc.source_table == "attruby_ia"
+    assert svc.kpis({}, ["new_patients_written"])["values"]["new_patients_written"] is not None
+    assert svc.meta()["source_table"] == "attruby_ia"
+    assert svc.meta()["source_table_candidates"] == ["missing_table", "attruby_ia"]
+
+
+def test_no_readable_source_table_names_every_candidate():
+    svc = InsightAcceleratorService(SqliteClient(ROWS[:5]), Settings(source_table="missing_a,missing_b"))
+    try:
+        svc.kpis({}, ["new_patients_written"])
+    except DatabaseError as exc:
+        assert "missing_a" in str(exc) and "missing_b" in str(exc)
+    else:
+        raise AssertionError("expected DatabaseError")
 
 
 def test_text_stored_columns_are_typed_like_the_model():

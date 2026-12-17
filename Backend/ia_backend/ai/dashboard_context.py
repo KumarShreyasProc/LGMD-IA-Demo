@@ -59,8 +59,8 @@ def schema_reference(service: InsightAcceleratorService) -> str:
         for d in model.dimensions.values() if not d.derived)
     periods = ", ".join(d.name for d in model.dimensions.values() if d.derived)
     return (
-        f"Source table: {service.settings.source_table} (one row per patient; SP/HUB program data).\n"
-        f"Measure SQL expressions use the table alias `source`, so write `FROM {service.settings.source_table} AS source` "
+        f"Source table: {service.source_table} (one row per patient; SP/HUB program data).\n"
+        f"Measure SQL expressions use the table alias `source`, so write `FROM {service.source_table} AS source` "
         "to reuse them verbatim.\n\n"
         f"Measures (use these definitions; they are the dashboard's own):\n{measures}\n\n"
         f"Columns / dimensions:\n{dimensions}\n\n"

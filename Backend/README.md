@@ -189,7 +189,7 @@ Setup:
 | `DATABRICKS_SERVER_HOSTNAME` / `DATABRICKS_HOST` | – | warehouse host |
 | `DATABRICKS_HTTP_PATH` / `DATABRICKS_WAREHOUSE_ID` | – | one of the two |
 | `DATABRICKS_TOKEN` | – | if empty, Databricks SDK auth is used |
-| `IA_SOURCE_TABLE` | `workspace.default.sample_data_attruby` | |
+| `IA_SOURCE_TABLE` | `workspace.default.sample_data_attruby,catalog1.default.welgemda_sample_data` | one table, or comma-separated candidates: the first one the workspace can read is used, so the same app runs on either account |
 | `IA_CACHE_TTL_SECONDS` | 900 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |

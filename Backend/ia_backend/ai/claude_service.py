@@ -268,7 +268,7 @@ class ClaudeService:
         try:
             source = self.service.builder.source_from
             source_sql = source[: -len(" AS source")] if source.endswith(" AS source") else source
-            statement = prepare_sql(sql, self.service.settings.source_table, source_sql, MAX_ROWS)
+            statement = prepare_sql(sql, self.service.source_table, source_sql, MAX_ROWS)
             result = self.service.client.query(statement, use_cache=False, max_rows=MAX_ROWS,
                                                timeout_seconds=SQL_TIMEOUT_SECONDS)
         except SqlRejected as exc:
