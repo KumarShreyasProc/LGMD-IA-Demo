@@ -68,10 +68,6 @@ class Settings:
         """IA_SOURCE_TABLE's candidates, in the order they are tried."""
         return [t.strip() for t in self.source_table.split(",") if t.strip()]
 
-
-def quote_table(name: str) -> str:
-    return ".".join(f"`{part}`" for part in name.split("."))
-
     def require_connection_settings(self) -> None:
         missing = [name for name, value in (
             ("DATABRICKS_SERVER_HOSTNAME (or DATABRICKS_HOST)", self.server_hostname),
@@ -79,3 +75,7 @@ def quote_table(name: str) -> str:
         ) if not value]
         if missing:
             raise ConfigError("Missing Databricks settings: " + ", ".join(missing))
+
+
+def quote_table(name: str) -> str:
+    return ".".join(f"`{part}`" for part in name.split("."))
