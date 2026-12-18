@@ -10,10 +10,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from ia_backend.ai import WorkspaceClients
-from ia_backend.ai.claude_service import ClaudeService
-from ia_backend.ai.jobs import JobStore
-from ia_backend.ai.routes import AIServices, router as ai_router
 from ia_backend.api import register_error_handlers, router
 from ia_backend.config import Settings
 from ia_backend.db import DatabricksClient
@@ -50,22 +46,17 @@ def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_
     settings = settings or Settings.from_env()
     client = DatabricksClient(settings)
     service = InsightAcceleratorService(client, settings)
-    workspace = WorkspaceClients(settings)
-    ai = AIServices(claude=ClaudeService(workspace, settings.claude_endpoint, service), jobs=JobStore())
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
-        ai.jobs.shutdown()
         client.close()
 
     app = FastAPI(title="Welgemda Insights Accelerator API", version="1.0.0", lifespan=lifespan)
     app.state.service = service
-    app.state.ai = ai
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                        allow_methods=["*"], allow_headers=["*"])
     app.include_router(router)
-    app.include_router(ai_router)
     register_error_handlers(app)
     _mount_frontend(app, frontend_dist)
     return app

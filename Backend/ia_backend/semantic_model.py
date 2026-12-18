@@ -144,7 +144,7 @@ def _parse_dimensions(table: str) -> list[Dimension]:
 
 
 # Columns the metric view's source view materialised from 4 DAX calculated
-# columns. If workspace.default.sample_data_attruby does not already contain them, the
+# columns. If workspace.default.sample_data does not already contain them, the
 # service computes them on the fly with these expressions (Databricks SQL).
 DERIVED_SOURCE_COLUMNS: dict[str, str] = {
     "SP_Start_60d_threshold": "DATEDIFF(CURRENT_DATE(), enrollment_date) - 1",

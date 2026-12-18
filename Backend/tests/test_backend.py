@@ -455,7 +455,7 @@ def test_frontend_is_served_at_root_without_shadowing_the_api():
 
 
 def test_typed_columns_take_the_models_form():
-    # Tables differ: attruby_ia stores everything as text, sample_data_attruby uses real types.
+    # Tables differ: attruby_ia stores everything as text, sample_data uses real types.
     # Either way the dashboard must see 'Jan 2026' months, '2026' years and plain dates.
     assert _type_fix("enrollment_month", "timestamp", "string") == "DATE_FORMAT(`enrollment_month`, 'MMM yyyy')"
     assert _type_fix("enrollment_year", "bigint", "string") == "CAST(`enrollment_year` AS STRING)"

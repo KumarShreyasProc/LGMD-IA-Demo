@@ -82,14 +82,10 @@ class DatabricksClient:
     def __init__(self, settings: Settings):
         self.settings = settings
         self._pool: queue.LifoQueue = queue.LifoQueue(maxsize=settings.pool_size)
-        # Connections opened with a STATEMENT_TIMEOUT (AI assistant queries), one small pool per
-        # timeout, so that session setting never reaches the dashboard's connections.
-        self._timed_pools: dict[int, queue.LifoQueue] = {}
-        self._pools_lock = threading.Lock()
         self.cache = _TTLCache(settings.cache_ttl_seconds)
 
     # ---- connections --------------------------------------------------- #
-    def _connect(self, session_configuration: dict[str, str] | None = None):
+    def _connect(self):
         self.settings.require_connection_settings()
         from databricks import sql  # imported lazily so the rest of the package works without it
 
@@ -97,8 +93,6 @@ class DatabricksClient:
             "server_hostname": self.settings.server_hostname,
             "http_path": self.settings.http_path,
         }
-        if session_configuration:
-            kwargs["session_configuration"] = session_configuration
         if self.settings.token:
             kwargs["access_token"] = self.settings.token
         else:
@@ -107,19 +101,15 @@ class DatabricksClient:
             kwargs["credentials_provider"] = lambda: cfg.authenticate
         return sql.connect(**kwargs)
 
-    def _timed_pool(self, timeout_seconds: int) -> queue.LifoQueue:
-        with self._pools_lock:
-            return self._timed_pools.setdefault(timeout_seconds, queue.LifoQueue(maxsize=2))
-
-    def _acquire(self, pool: queue.LifoQueue, session_configuration: dict[str, str] | None = None):
+    def _acquire(self):
         try:
-            return pool.get_nowait(), True
+            return self._pool.get_nowait(), True
         except queue.Empty:
-            return self._connect(session_configuration), False
+            return self._connect(), False
 
-    def _release(self, pool: queue.LifoQueue, conn) -> None:
+    def _release(self, conn) -> None:
         try:
-            pool.put_nowait(conn)
+            self._pool.put_nowait(conn)
         except queue.Full:
             self._discard(conn)
 
@@ -131,26 +121,21 @@ class DatabricksClient:
             pass
 
     def close(self) -> None:
-        with self._pools_lock:
-            pools = [self._pool, *self._timed_pools.values()]
-        for pool in pools:
-            while True:
-                try:
-                    self._discard(pool.get_nowait())
-                except queue.Empty:
-                    break
+        while True:
+            try:
+                self._discard(self._pool.get_nowait())
+            except queue.Empty:
+                break
 
     # ---- queries ------------------------------------------------------- #
     def query(self, sql: str, params: dict[str, Any] | None = None,
-              use_cache: bool = True, max_rows: int | None = None,
-              timeout_seconds: int | None = None) -> QueryResult:
-        """`max_rows` stops reading after that many rows (meta.truncated says so); `timeout_seconds`
-        runs the statement on a connection whose warehouse session has that STATEMENT_TIMEOUT."""
+              use_cache: bool = True, max_rows: int | None = None) -> QueryResult:
+        """`max_rows` stops reading after that many rows (meta.truncated says so)."""
         params = params or {}
         key = (sql, tuple(sorted(params.items())), max_rows)
         if use_cache and (cached := self.cache.get(key)) is not None:
             return cached
-        result = self._execute(sql, params, max_rows, timeout_seconds)
+        result = self._execute(sql, params, max_rows)
         if use_cache:
             self.cache.set(key, result)
         return result
@@ -166,14 +151,9 @@ class DatabricksClient:
         rows = [{c: _plain(v) for c, v in zip(columns, row)} for row in raw[:max_rows]]
         return QueryResult(columns, rows, column_types=types, meta={"truncated": True} if truncated else {})
 
-    def _execute(self, sql: str, params: dict[str, Any], max_rows: int | None = None,
-                 timeout_seconds: int | None = None) -> QueryResult:
-        pool, session = self._pool, None
-        if timeout_seconds:
-            pool = self._timed_pool(int(timeout_seconds))
-            session = {"STATEMENT_TIMEOUT": str(int(timeout_seconds))}
+    def _execute(self, sql: str, params: dict[str, Any], max_rows: int | None = None) -> QueryResult:
         for attempt in (1, 2):
-            conn, reused = self._acquire(pool, session)
+            conn, reused = self._acquire()
             started = time.perf_counter()
             try:
                 result = self._fetch(conn, sql, params, max_rows)
@@ -184,7 +164,7 @@ class DatabricksClient:
                     continue
                 log.error("Query failed: %s\nSQL:\n%s\nparams=%s", exc, sql, params)
                 raise DatabaseError(str(exc)) from exc
-            self._release(pool, conn)
+            self._release(conn)
             log.debug("%d rows in %.2fs\n%s\nparams=%s", len(result.rows),
                       time.perf_counter() - started, sql, params)
             return result

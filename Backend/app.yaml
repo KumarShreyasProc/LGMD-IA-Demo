@@ -7,6 +7,6 @@ env:
     valueFrom: sql-warehouse
   - name: IA_SOURCE_TABLE
     # Tried in order: the first table this workspace can read is used.
-    value: workspace.default.sample_data_attruby,catalog1.default.welgemda_sample_data
+    value: workspace.default.sample_data,catalog1.default.welgemda_sample_data
   - name: IA_CACHE_TTL_SECONDS
     value: "900"

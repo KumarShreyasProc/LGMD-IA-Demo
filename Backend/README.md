@@ -1,7 +1,7 @@
 # Welgemda Insights Accelerator – Backend
 
 Python backend that serves the Insight Accelerator dashboard from
-`workspace.default.sample_data_attruby`, using the same dimensions and measures as the
+`workspace.default.sample_data`, using the same dimensions and measures as the
 Databricks metric view (originally migrated from `Insight Accelerator.pbit`).
 It exposes a REST API (FastAPI) and can also be imported directly by a Dash,
 Streamlit or notebook frontend.
@@ -21,14 +21,8 @@ Backend/
 │   ├── db.py                Databricks SQL connection pool + result cache
 │   ├── api.py               REST routes
 │   ├── config.py            settings from env vars
-│   ├── errors.py
-│   └── ai/                  Ask Claude (see "AI assistant")
-│       ├── claude_service.py    Claude on Databricks Model Serving + tool loop
-│       ├── sql_guard.py         validation of Claude's SQL
-│       ├── dashboard_context.py what Claude is told about the dashboard
-│       ├── jobs.py              background answers the browser polls
-│       └── routes.py            /api/ai/*
-└── tests/                   offline tests (SQLite): test_backend.py (every measure's math), test_ai.py
+│   └── errors.py
+└── tests/                   offline tests (SQLite): test_backend.py (every measure's math)
 ```
 
 ## Quick start (local)
@@ -43,7 +37,7 @@ uvicorn main:app --reload
 
 Open http://localhost:8000/docs for interactive API docs, and hit
 `GET /api/health/db` first: it checks the warehouse connection and reports any
-columns the model expects that `sample_data_attruby` doesn't have.
+columns the model expects that `sample_data` doesn't have.
 
 Run the tests (no Databricks needed): `python tests/test_backend.py` or `pytest tests`.
 
@@ -148,39 +142,10 @@ trend = service.trend("first_fill", "month").to_dataframe()
    folder with `Backend/app.yaml` also works, but then there is no dashboard.)
 2. Add a SQL warehouse resource with key `sql-warehouse` (permission: Can use).
 3. Grant the app's service principal `USE CATALOG` on `workspace`, `USE SCHEMA`
-   on `workspace.default` and `SELECT` on `workspace.default.sample_data_attruby`.
+   on `workspace.default` and `SELECT` on `workspace.default.sample_data`.
 
 `app.yaml` starts the app; host and credentials are injected automatically,
 so no token is needed.
-
-## AI assistant (Ask Claude)
-
-Ask Claude opens a right-hand drawer (its header button is currently hidden: `SHOWN_ASSISTANTS` in
-`Frontend/src/components/ai/assistants.ts` is empty). It runs **inside Databricks** with the app's
-own credentials (the token locally, the app's service principal when deployed); no data or
-credential is sent to any other service.
-
-| | Ask Claude |
-|---|---|
-| Runs on | the Model Serving endpoint `CLAUDE_MODEL_ENDPOINT` (Databricks-hosted Claude, Foundation Model chat API) |
-| SQL | two backend tools: `query_dashboard_metrics` (the dashboard's semantic model) and `execute_databricks_sql` (checked by `ai/sql_guard.py`, run on the existing `DatabricksClient`) |
-| Endpoints | `POST /api/ai/claude/chat`, `GET /api/ai/claude/jobs/{id}` |
-
-`GET /api/ai/health` says whether the assistant is configured. Answers can take longer than a Databricks
-App request may stay open, so each call returns `{"status": "running", ...}` after ~15 s and the
-browser polls until `"status": "done"`. There is no browser-facing SQL endpoint.
-
-Claude's SQL guard (parsed with sqlglot): one read-only SELECT; only the source table (rewritten to
-the same typed source the dashboard queries); no writes, DDL, commands, `*`, other tables, file
-paths, time travel, or functions that read secrets/files/network or call models; protected identifier
-columns (`PROTECTED_COLUMNS`: patient IDs, year of birth, gender, HCP NPI/address/zip) only inside
-`COUNT(...)`; at most 200 rows; 120 s warehouse statement timeout (set on a separate small connection pool, never on the dashboard's). At most
-8 tool calls per question. Logs record tool name, row count, duration and a SQL hash, not results.
-
-Setup:
-1. App resource: **Serving endpoint** (key `claude-endpoint`, Can query), plus the existing
-   `sql-warehouse`.
-2. Locally, set `CLAUDE_MODEL_ENDPOINT` in `.env`.
 
 ## Configuration
 
@@ -189,22 +154,21 @@ Setup:
 | `DATABRICKS_SERVER_HOSTNAME` / `DATABRICKS_HOST` | – | warehouse host |
 | `DATABRICKS_HTTP_PATH` / `DATABRICKS_WAREHOUSE_ID` | – | one of the two |
 | `DATABRICKS_TOKEN` | – | if empty, Databricks SDK auth is used |
-| `IA_SOURCE_TABLE` | `workspace.default.sample_data_attruby,catalog1.default.welgemda_sample_data` | one table, or comma-separated candidates: the first one the workspace can read is used, so the same app runs on either account |
+| `IA_SOURCE_TABLE` | `workspace.default.sample_data,catalog1.default.welgemda_sample_data` | one table, or comma-separated candidates: the first one the workspace can read is used, so the same app runs on either account |
 | `IA_CACHE_TTL_SECONDS` | 900 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |
-| `CLAUDE_MODEL_ENDPOINT` | – | Ask Claude's Databricks serving endpoint (app resource `claude-endpoint`) |
 
 ## Things to verify against the native dashboard
 
 - **Calculated columns.** The metric view's source view materialized four DAX
   columns (`SP_Start_60d_threshold`, `SP_Start_60d_include_rule`,
-  `EnrollmentQuarterStartDate`, `FFQuarterStartDate`). If `sample_data_attruby` has them
+  `EnrollmentQuarterStartDate`, `FFQuarterStartDate`). If `sample_data` has them
   they're used as-is; otherwise the backend computes them
   (`ia_backend/semantic_model.py`, `DERIVED_SOURCE_COLUMNS`). The threshold is
   computed as days from enrollment to today minus 1; if the DAX used
   `refresh_date` instead of today, change it there.
-- **Text-stored columns.** If `sample_data_attruby` stores numbers or dates as text with the
+- **Text-stored columns.** If `sample_data` stores numbers or dates as text with the
   literal `'null'` for missing values (typical of a CSV upload), the backend casts
   them to the model's type with `TRY_CAST` and turns `'null'` text into NULL.
   `GET /api/health/db` lists them under `text_columns_typed_in_backend`. Loading the

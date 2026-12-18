@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from .errors import ConfigError
 
 # Tried in order; the first one the app can read is used, so one deployment runs on either account.
-DEFAULT_SOURCE_TABLE = "workspace.default.sample_data_attruby,catalog1.default.welgemda_sample_data"
+DEFAULT_SOURCE_TABLE = "workspace.default.sample_data,catalog1.default.welgemda_sample_data"
 _TABLE_RE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 
 
@@ -29,7 +29,6 @@ class Settings:
     cache_ttl_seconds: int = 900
     pool_size: int = 4
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
-    claude_endpoint: str = ""         # Ask Claude: Databricks Model Serving endpoint (Databricks-hosted Claude)
 
     def __post_init__(self) -> None:
         if not self.source_tables:
@@ -56,7 +55,6 @@ class Settings:
             cache_ttl_seconds=int(os.getenv("IA_CACHE_TTL_SECONDS", "900")),
             pool_size=max(1, int(os.getenv("IA_POOL_SIZE", "4"))),
             cors_origins=origins or ["*"],
-            claude_endpoint=os.getenv("CLAUDE_MODEL_ENDPOINT", "").strip(),
         )
 
     @property

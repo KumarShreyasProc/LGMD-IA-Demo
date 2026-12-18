@@ -273,7 +273,7 @@ class InsightAcceleratorService:
         """Monthly patients on drug (new + continuing), discontinuations, the monthly
         discontinuation rate and the launch cohort's cumulative discontinuation.
 
-        sample_data_attruby has one row per patient, so a patient is on drug from the month of their
+        sample_data has one row per patient, so a patient is on drug from the month of their
         first fill until the month they were discontinued (current status Discontinued, dated
         by status_change_date, else latest_status_date). The launch cohort is every patient
         whose first fill falls in the first LAUNCH_COHORT_MONTHS months of the whole table.

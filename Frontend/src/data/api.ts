@@ -57,60 +57,7 @@ export const api = {
     request<QueryResult & { meta: { launch_month: string | null; launch_cohort_months: number } }>('patients-on-drug', { filters }),
   filterOptions: (dimensions: string[], filters: ApiFilters) =>
     request<{ options: Record<string, Value[]> }>('filter-options', { dimensions, filters }).then((r) => r.options),
-  ai: {
-    // Answers can take minutes, longer than a Databricks App request may stay open: the backend
-    // answers "running" after a few seconds and this call keeps polling until the answer is ready.
-    claude: (body: { question: string; history: AIHistoryTurn[]; context: AIDashboardContext }, signal: AbortSignal) =>
-      untilDone(request<AIStep>('ai/claude/chat', body, signal), signal,
-        (s) => request<AIStep>(`ai/claude/jobs/${encodeURIComponent(s.job_id ?? '')}`, undefined, signal)),
-  },
 };
-
-const AI_POLL_MS = 1500;
-const AI_MAX_WAIT_MS = 10 * 60 * 1000;
-
-async function untilDone(first: Promise<AIStep>, signal: AbortSignal, next: (step: AIRunning) => Promise<AIStep>): Promise<AIReply> {
-  const started = Date.now();
-  let step = await first;
-  while (step.status === 'running') {
-    if (Date.now() - started > AI_MAX_WAIT_MS) throw new Error('No answer after 10 minutes. Please try again.');
-    await new Promise((resolve) => setTimeout(resolve, AI_POLL_MS));
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    step = await next(step);
-  }
-  return step;
-}
-
-// ---- AI assistant (Ask Claude) ----------------------------------------------------------- //
-/** One query the assistant ran (a Claude tool call) and what it returned. */
-export interface AIQuery {
-  title?: string;
-  sql?: string;
-  columns?: string[];
-  rows?: Row[];
-  row_count?: number;   // rows the query returned (rows may hold fewer)
-  truncated?: boolean;
-  error?: string;
-}
-export interface AIReply {
-  status: 'done';
-  answer: string;       // Markdown
-  queries: AIQuery[];
-  suggested_questions?: string[];
-}
-/** A finished reply, or "still working" with the job id to poll. */
-interface AIRunning { status: 'running'; job_id?: string }
-type AIStep = AIReply | AIRunning;
-export interface AIHistoryTurn { role: 'user' | 'assistant'; content: string }
-/** What the dashboard is showing, sent with each Claude question. */
-export interface AIDashboardContext {
-  page: string;
-  filters: ApiFilters;
-  applied: { id: string; label: string; text: string }[];
-  not_applied: { id: string; label: string; text: string }[];
-  fields: string[];
-  measures: string[];
-}
 
 /** Slicer selections + date ranges → backend filter object (empty selections are left out). */
 export function toApiFilters(selections: Selections, dates: DateRanges = {}): ApiFilters {

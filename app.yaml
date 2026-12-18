@@ -4,8 +4,4 @@ env:
     valueFrom: sql-warehouse
   - name: IA_SOURCE_TABLE
     # Tried in order: the first table this workspace can read is used.
-    value: workspace.default.sample_data_attruby,catalog1.default.welgemda_sample_data
-  # Ask Claude: app resource "Serving endpoint" with key `claude-endpoint` (permission: Can query),
-  # pointing at the workspace's Databricks-hosted Claude endpoint (e.g. databricks-claude-sonnet-...)
-  - name: CLAUDE_MODEL_ENDPOINT
-    valueFrom: claude-endpoint
+    value: workspace.default.sample_data,catalog1.default.welgemda_sample_data
