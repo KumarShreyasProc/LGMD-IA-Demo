@@ -150,6 +150,19 @@ def test_flag_off_runs_one_query_per_set_with_the_same_result(conn):
     assert len(on.client.queries) - queries_before == 1  # one warehouse query for all 7 sets
 
 
+def test_every_row_number_is_ordered(conn):
+    """Databricks rejects ROW_NUMBER() without ORDER BY (DuckDB accepts it), so sets sent
+    without a sort order, like the grand total, still rank by something."""
+    svc = _svc(conn)
+    sets = [{"dimensions": ["enrolling_hcp_region"], "order_by": ["-new_patients_written"]},
+            {"dimensions": ["src_table"], "order_by": []}, {"dimensions": [], "order_by": []}]
+    result = svc.query_sets(["new_patients_written"], ["enrolling_hcp_region", "src_table"], sets, limit=5000)
+    sql, _ = svc.client.queries[-1]
+    windows = sql.split("ROW_NUMBER()")[1:]
+    assert len(windows) == 3 and all(w.split(")", 1)[0].count("ORDER BY") == 1 for w in windows)
+    assert [len(s["rows"]) for s in result["sets"]][2] == 1
+
+
 def test_filter_values_are_parameters(conn):
     svc = _svc(conn)
     svc.query_sets(["new_patients_written"], ["src_table"], [["src_table"]], {"prgrm_nm": "x'); DROP TABLE t; --"})

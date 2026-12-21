@@ -230,13 +230,17 @@ class QueryBuilder:
             inner.append(f"GROUP BY GROUPING SETS ({groups})")
 
         # One ROW_NUMBER per distinct ordering; each level reads the one for its own order.
+        # Databricks requires ORDER BY in ROW_NUMBER: an unordered set ranks by its own
+        # dimensions, the grand total (one row) by the constant __level.
+        lvl = quote_ident(LEVEL)
         by_order: dict[str, list[int]] = {}
         for level, gs in levels.items():
-            by_order.setdefault(self._order_sql(gs.order_by, set(gs.dimensions) | set(meas)), []).append(level)
-        lvl = quote_ident(LEVEL)
+            order_sql = (self._order_sql(gs.order_by, set(gs.dimensions) | set(meas))
+                         or self._order_sql(gs.dimensions, set(gs.dimensions)) or lvl)
+            by_order.setdefault(order_sql, []).append(level)
 
         def rank(order_sql: str) -> str:
-            return f"ROW_NUMBER() OVER (PARTITION BY {lvl}{' ORDER BY ' + order_sql if order_sql else ''})"
+            return f"ROW_NUMBER() OVER (PARTITION BY {lvl} ORDER BY {order_sql})"
 
         if len(by_order) == 1:
             rank_expr = rank(next(iter(by_order)))
