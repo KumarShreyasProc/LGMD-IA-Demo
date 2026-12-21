@@ -79,3 +79,52 @@ def test_rejected_scan_falls_back_to_one_query_per_slicer(caplog):
     before = len(svc.client.queries)
     svc.filter_options(["enrolling_hcp_region", "src_table"])
     assert len(svc.client.queries) - before == 2  # no second attempt at the scan
+
+
+def test_scan_accepts_numpy_arrays_like_the_databricks_connector():
+    """databricks-sql-connector returns ARRAY columns as numpy arrays (seen in production)."""
+    import datetime as dt
+
+    import numpy as np
+
+    from ia_backend.db import DatabricksClient, _plain
+    from ia_backend.config import Settings
+
+    assert _plain(np.array(["b", "a"], dtype=object)) == ["b", "a"]
+    assert _plain(np.array([1.0, 2.0])) == [1.0, 2.0] and type(_plain(np.array([1.0]))[0]) is float
+    assert _plain(np.array(["2025-01-01"], dtype="datetime64[D]")) == [dt.date(2025, 1, 1)]
+    assert _plain(np.array([], dtype=object)) == []
+
+    class Cursor:
+        description = [("prgrm_nm__values", "array"), ("prgrm_nm__blank", "int"),
+                       ("src_table__values", "array"), ("src_table__blank", "int")]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, sql, parameters=None):
+            pass
+
+        def fetchall(self):
+            return [(np.array(["Commercial", "PAP"], dtype=object), 1, np.array([], dtype=object), 0)]
+
+    class Conn:
+        def cursor(self):
+            return Cursor()
+
+        def close(self):
+            pass
+
+    client = DatabricksClient(Settings(cache_ttl_seconds=0))
+    client._connect = Conn
+    svc = _service()
+    svc.resolve_source()
+    svc.client = client
+    try:
+        assert svc.filter_options(["prgrm_nm", "src_table"]) == {"prgrm_nm": ["Commercial", "PAP", None],
+                                                                 "src_table": []}
+    finally:
+        client.close()

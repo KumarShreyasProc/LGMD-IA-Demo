@@ -395,7 +395,8 @@ class InsightAcceleratorService:
             row = self.client.query(q.sql, q.params).rows[0]
             out = []
             for name in scan:
-                values = list(row[f"{name}__values"] or [])
+                values = row[f"{name}__values"]
+                values = [] if values is None else list(values)
                 if row[f"{name}__blank"] and len(values) < limit:
                     values.append(None)  # like ORDER BY value NULLS LAST LIMIT n: blank last
                 out.append((name, values))

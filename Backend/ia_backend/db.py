@@ -39,9 +39,14 @@ class QueryResult:
 
 
 def _plain(value: Any) -> Any:
-    """Decimal -> int/float so JSON and charts get numbers, not strings."""
+    """Decimal -> int/float so JSON and charts get numbers, not strings. Arrays (the connector
+    returns ARRAY columns as numpy arrays) -> lists of plain Python values."""
     if isinstance(value, Decimal):
         return int(value) if value == value.to_integral_value() else float(value)
+    if hasattr(value, "tolist") and not isinstance(value, (str, bytes)):
+        value = value.tolist()  # numpy array or scalar -> Python list / value
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
     return value
 
 
