@@ -158,9 +158,9 @@ const DEMAND: { id: string; label: string; title: string; target?: number; measu
   { id: 'npw', label: 'NBRx', title: 'New Patients Written (NBRx)', target: 526, measure: 'new_patients_written', basis: 'enrollment', basisLabel: 'By enrollment month' },
   { id: 'npf', label: 'NPF', title: 'New Patients Filled', target: 449, measure: 'new_patients_filled', basis: 'first_fill', basisLabel: 'By first fill month' },
   { id: 'pod', label: 'Patients on Drug', title: 'Total Patients on Drug', target: 426, onDrug: true, basisLabel: 'New (first fill that month) + continuing, until discontinued' },
-  { id: 'trx', label: 'TRx', title: 'TRx Volume – Monthly Fills', reason: 'TRx needs fill-level data; sample_data_attruby has first fills only.' },
+  { id: 'trx', label: 'TRx', title: 'TRx Volume – Monthly Fills', reason: 'TRx needs fill-level data; the source table has first fills only.' },
   { id: 'units', label: 'Units', title: 'Units Dispensed – Monthly', target: 2776, reason: '3PL data is not connected to the backend yet.' },
-  { id: 'ship', label: 'Total Shipments', title: 'Total Shipments', reason: 'sample_data_attruby has a shipment total per patient but no shipment dates, so shipments cannot be shown by month.' },
+  { id: 'ship', label: 'Total Shipments', title: 'Total Shipments', reason: 'The source table has a shipment total per patient but no shipment dates, so shipments cannot be shown by month.' },
 ];
 
 function Demand({ filters }: { filters: ApiFilters }) {
@@ -252,7 +252,7 @@ function PatientStatus({ filters }: { filters: ApiFilters }) {
   );
 }
 
-// ---- Charts built from sample_data_attruby's patient timeline (first fill, status, specialty) ---------------- //
+// ---- Charts built from the source table's patient timeline (first fill, status, specialty) ---------------- //
 const legendText = (value: string) => <span style={{ color: INK }}>{value}</span>;
 const pctTickFine = (v: number) => `${(v * 100).toFixed(Math.abs(v) < 0.1 && v !== 0 ? 1 : 0)}%`;
 const pct1 = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -465,7 +465,7 @@ function NewPatientsWritten({ filters }: { filters: ApiFilters }) {
       <h2 className="section-heading">Attruby New Patients Written (enrollments)</h2>
       <p className="muted">
         Enrollment Source = enrolling HCP specialty; the {NAMED_SOURCES} largest sources are named, the rest are combined as “{ALL_OTHER}”.
-        The Power BI “NPW Group” slicer is not shown: sample_data_attruby has no NPW Group column.
+        The Power BI “NPW Group” slicer is not shown: the source table has no NPW Group column.
       </p>
       <div className="chart-grid">
         <ChartCard title="Monthly Share" note="New patients written by enrollment month, share by Enrollment Source" state={share}

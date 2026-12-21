@@ -1,6 +1,6 @@
 """
 Offline tests (no Databricks needed): the generated SQL runs on an in-memory
-SQLite table shaped like attruby_ia and every measure is checked against a
+SQLite table shaped like sample_data and every measure is checked against a
 plain-Python reference implementation of the metric-view formulas.
 
 Run:  python -m pytest tests   (or)   python tests/test_backend.py
@@ -104,9 +104,9 @@ class SqliteClient:
     def __init__(self, rows: list[dict]):
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         self.conn.create_function("DATEDIFF", 2, _datediff)
-        self.conn.execute(f"CREATE TABLE attruby_ia ({', '.join(COLUMNS)})")
+        self.conn.execute(f"CREATE TABLE sample_data ({', '.join(COLUMNS)})")
         self.conn.executemany(
-            f"INSERT INTO attruby_ia VALUES ({', '.join(':' + c for c in COLUMNS)})", rows)
+            f"INSERT INTO sample_data VALUES ({', '.join(':' + c for c in COLUMNS)})", rows)
         self.lock = threading.Lock()
         self.queries: list[tuple[str, dict]] = []
 
@@ -127,7 +127,7 @@ logging.getLogger("ia_backend").setLevel(logging.ERROR)  # test table is a colum
 
 
 def _service():
-    settings = Settings(source_table="attruby_ia", pool_size=3)
+    settings = Settings(source_table="sample_data", pool_size=3)
     return InsightAcceleratorService(SqliteClient(ROWS), settings)
 
 
@@ -314,7 +314,7 @@ def test_measures_accept_original_metric_view_names():
 
 def test_values_are_parameters_never_sql():
     svc = _service()
-    svc.kpis({"prgrm_nm": "x'); DROP TABLE attruby_ia; --"}, ["new_patients_written"])
+    svc.kpis({"prgrm_nm": "x'); DROP TABLE sample_data; --"}, ["new_patients_written"])
     sql, params = svc.client.queries[-1]
     assert "DROP" not in sql and "DROP TABLE" in list(params.values())[0]
 
@@ -345,7 +345,7 @@ def test_missing_calculated_columns_are_computed():
                 result.columns = [c for c in result.columns if not c.startswith(("SP_", "Enrollment", "FF"))]
             return result
 
-    svc = InsightAcceleratorService(NoDerivedColumns(ROWS[:5]), Settings(source_table="attruby_ia"))
+    svc = InsightAcceleratorService(NoDerivedColumns(ROWS[:5]), Settings(source_table="sample_data"))
     source = svc.builder.source_from
     assert source.startswith("(SELECT *, DATEDIFF(CURRENT_DATE(), enrollment_date) - 1 AS `SP_Start_60d_threshold`")
     assert "DATE_TRUNC('QUARTER', first_fill_date)" in source
@@ -354,11 +354,11 @@ def test_missing_calculated_columns_are_computed():
 
 
 def test_first_readable_source_table_is_used():
-    svc = InsightAcceleratorService(SqliteClient(ROWS[:5]), Settings(source_table="missing_table, attruby_ia"))
-    assert svc.source_table == "attruby_ia"
+    svc = InsightAcceleratorService(SqliteClient(ROWS[:5]), Settings(source_table="missing_table, sample_data"))
+    assert svc.source_table == "sample_data"
     assert svc.kpis({}, ["new_patients_written"])["values"]["new_patients_written"] is not None
-    assert svc.meta()["source_table"] == "attruby_ia"
-    assert svc.meta()["source_table_candidates"] == ["missing_table", "attruby_ia"]
+    assert svc.meta()["source_table"] == "sample_data"
+    assert svc.meta()["source_table_candidates"] == ["missing_table", "sample_data"]
 
 
 def test_no_readable_source_table_names_every_candidate():
@@ -380,7 +380,7 @@ def test_text_stored_columns_are_typed_like_the_model():
                 result.column_types = ["bigint" if c == "total_shipments" else "string" for c in result.columns]
             return result
 
-    svc = InsightAcceleratorService(TextUpload(ROWS[:5]), Settings(source_table="attruby_ia"))
+    svc = InsightAcceleratorService(TextUpload(ROWS[:5]), Settings(source_table="sample_data"))
     source = svc.builder.source_from
     assert "TRY_CAST(`new_ptnt_filled` AS DOUBLE) AS `new_ptnt_filled`" in source
     assert "TRY_CAST(`enrollment_date` AS DATE) AS `enrollment_date`" in source
@@ -455,7 +455,7 @@ def test_frontend_is_served_at_root_without_shadowing_the_api():
 
 
 def test_typed_columns_take_the_models_form():
-    # Tables differ: attruby_ia stores everything as text, sample_data uses real types.
+    # Tables differ: the test table stores everything as text, Databricks uses real types.
     # Either way the dashboard must see 'Jan 2026' months, '2026' years and plain dates.
     assert _type_fix("enrollment_month", "timestamp", "string") == "DATE_FORMAT(`enrollment_month`, 'MMM yyyy')"
     assert _type_fix("enrollment_year", "bigint", "string") == "CAST(`enrollment_year` AS STRING)"
