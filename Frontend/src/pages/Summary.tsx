@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DATE_FILTERS, FIELDS, FILTER_GROUPS, MEASURES } from '../config/model';
-import { slicerSearch, useFilterOptions, type ApiFilters, type DateRange as Range } from '../data/api';
+import { prefetchFilterOptions, slicerSearch, useFilterOptions, type ApiFilters, type DateRange as Range } from '../data/api';
 import { useFilters, pageFilters } from '../state/filters';
 import { MultiSelect } from '../components/MultiSelect';
 import { DateRange } from '../components/DateRange';
@@ -47,6 +47,9 @@ export function Summary() {
     valueOptions: LIVE_MEASURE_IDS,
     set: (rows, values) => update({ fields: rows, measures: values }),
   };
+
+  // Every group's unfiltered slicer values in one request, so opening a group is instant.
+  useEffect(() => prefetchFilterOptions(FILTER_GROUPS.map((g) => g.filters.map((f) => f.id))), []);
 
   const group = FILTER_GROUPS.find((g) => g.id === activeGroup);
   const options = useFilterOptions(group ? group.filters.map((f) => f.id) : [], filters);

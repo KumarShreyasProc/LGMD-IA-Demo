@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from ia_backend.api import register_error_handlers, router, server_error
 from ia_backend.config import Settings
 from ia_backend.db import DatabricksClient
+from ia_backend.preload import warm_cache
 from ia_backend.request_context import new_request_id, request_id
 from ia_backend.service import InsightAcceleratorService
 
@@ -90,7 +91,11 @@ def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await _resolve_source(service)
+        # Warm the cache in the background: startup does not wait for it.
+        preload = asyncio.create_task(asyncio.to_thread(warm_cache, service))
         yield
+        if not preload.done():
+            log.info("Shutting down before the cache preload finished.")
         client.close()
 
     app = FastAPI(title="Welgemda Insights Accelerator API", version="1.0.0", lifespan=lifespan)

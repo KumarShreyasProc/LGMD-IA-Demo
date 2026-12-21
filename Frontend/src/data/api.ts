@@ -157,10 +157,33 @@ export function useApi<T>(key: string | null, load: () => Promise<T>): Loadable<
   return { data: result.data, error: result.error, loading: false };
 }
 
+const filterOptionsKey = (dimensions: string[], filters: ApiFilters) => JSON.stringify(['filter-options', dimensions, filters]);
+
 /** Slicer values from /api/filter-options; each slicer respects the other active filters. */
 export function useFilterOptions(dimensions: string[], filters: ApiFilters) {
-  const key = dimensions.length ? JSON.stringify(['filter-options', dimensions, filters]) : null;
+  const key = dimensions.length ? filterOptionsKey(dimensions, filters) : null;
   return useApi(key, () => api.filterOptions(dimensions, filters));
+}
+
+/**
+ * Loads the unfiltered values of every slicer group in one request and caches each group's share
+ * under the key useFilterOptions(group, {}) uses, so opening a group needs no request.
+ */
+export function prefetchFilterOptions(groups: string[][]) {
+  const pending = groups.filter((g) => g.length && cachedData(filterOptionsKey(g, {})) === undefined);
+  if (!pending.length) return;
+  const all = [...new Set(pending.flat())];
+  cachedLoad(filterOptionsKey(all, {}), () => api.filterOptions(all, {})).then(
+    (options) => {
+      for (const group of pending) {
+        const key = filterOptionsKey(group, {});
+        if (cachedData(key) === undefined && !cache.get(key)?.pending) {
+          cache.set(key, { at: Date.now(), data: Object.fromEntries(group.map((d) => [d, options[d] ?? []])) });
+        }
+      }
+    },
+    () => {}, // each group loads on its own when opened
+  );
 }
 
 /**
