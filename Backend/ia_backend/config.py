@@ -34,8 +34,7 @@ class Settings:
         if not self.source_tables:
             raise ConfigError("IA_SOURCE_TABLE is empty.")
         for name in self.source_tables:
-            if not _TABLE_RE.match(name):
-                raise ConfigError(f"IA_SOURCE_TABLE '{name}' is not a valid table name.")
+            check_table_name(name, "IA_SOURCE_TABLE ")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -73,6 +72,13 @@ class Settings:
         ) if not value]
         if missing:
             raise ConfigError("Missing Databricks settings: " + ", ".join(missing))
+
+
+def check_table_name(name: str, what: str = "") -> str:
+    """`catalog.schema.table` (1 to 3 parts of letters, digits and _), or ConfigError."""
+    if not _TABLE_RE.match(name):
+        raise ConfigError(f"{what}'{name}' is not a valid table name.")
+    return name
 
 
 def quote_table(name: str) -> str:

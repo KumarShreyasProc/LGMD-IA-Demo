@@ -1,6 +1,7 @@
 """Entry point: `uvicorn main:app --reload` locally, or `python main.py` (used by app.yaml)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -42,6 +43,17 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
     app.mount("/", _Frontend(directory=dist, html=True), name="frontend")
 
 
+async def _resolve_source(service: InsightAcceleratorService) -> None:
+    """Pick and inspect the source table once, at startup. If the warehouse can't be reached yet,
+    the app still starts and resolves the table on the first request instead."""
+    try:
+        table = await asyncio.to_thread(service.resolve_source)
+    except Exception as exc:  # noqa: BLE001 - startup must not fail because the warehouse is down
+        log.warning("Could not resolve the source table at startup; retrying on the first request: %s", exc)
+        return
+    log.info("Source table: %s (typed at source: %s)", table, (service.schema_info or {}).get("typed_at_source"))
+
+
 def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_DIST) -> FastAPI:
     settings = settings or Settings.from_env()
     client = DatabricksClient(settings)
@@ -49,6 +61,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        await _resolve_source(service)
         yield
         client.close()
 

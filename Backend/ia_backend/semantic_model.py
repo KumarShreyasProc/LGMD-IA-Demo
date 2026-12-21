@@ -155,6 +155,10 @@ DERIVED_SOURCE_COLUMNS: dict[str, str] = {
     "FFQuarterStartDate": "CAST(DATE_TRUNC('QUARTER', first_fill_date) AS DATE)",
 }
 
+# Calculated columns that depend on today's date. A typed copy of the table never stores them
+# (they would freeze on the day it is built); the app computes them in every query instead.
+QUERY_TIME_COLUMNS = frozenset({"SP_Start_60d_threshold", "SP_Start_60d_include_rule"})
+
 
 # --------------------------------------------------------------------------- #
 # Period dimensions for trend charts (added for the app)

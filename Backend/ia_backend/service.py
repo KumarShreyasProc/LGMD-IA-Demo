@@ -16,11 +16,11 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable, Mapping
 
-from .config import Settings, quote_table
+from .config import Settings, check_table_name, quote_table
 from .db import QueryResult
 from .errors import DatabaseError
 from .query_builder import MAX_DETAIL_ROWS, QueryBuilder, SqlQuery, merge_filters, quote_ident
-from .semantic_model import DATE_BASES, DERIVED_SOURCE_COLUMNS, MODEL, SemanticModel
+from .semantic_model import DATE_BASES, DERIVED_SOURCE_COLUMNS, MODEL, QUERY_TIME_COLUMNS, SemanticModel
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,69 @@ def _type_fix(column: str, table_type: str, kind: str) -> str | None:
     return None
 
 
+@dataclasses.dataclass(frozen=True)
+class SourcePlan:
+    """How a source table is read: which columns need a cast and which calculated columns
+    are computed because the table lacks them. Shared by the app and the typed-table SQL."""
+    name: str
+    columns: list[str]               # as in the table
+    fixes: dict[str, str]            # column -> SQL that gives it the model's type and form
+    to_derive: dict[str, str]        # calculated column the table lacks -> expression
+    missing: list[str]
+    retyped: list[str]               # text columns cast to a number or date
+    converted: list[str]             # typed columns put in the model's form
+
+    def source_from(self) -> str:
+        """The FROM item the queries read (alias `source`)."""
+        table = quote_table(self.name)
+        select_typed = None
+        if self.fixes:
+            names = ", ".join(quote_ident(c) for c in self.fixes)
+            fixed = ", ".join(f"{expr} AS {quote_ident(c)}" for c, expr in self.fixes.items())
+            select_typed = f"SELECT * EXCEPT ({names}), {fixed} FROM {table}"
+        if self.to_derive:  # computed from the typed columns
+            extra = ", ".join(f"{expr} AS {quote_ident(name)}" for name, expr in self.to_derive.items())
+            inner = f"({select_typed}) AS typed" if select_typed else table
+            return f"(SELECT *, {extra} FROM {inner}) AS source"
+        return f"({select_typed}) AS source" if select_typed else f"{table} AS source"
+
+    def typed_table_sql(self, target: str) -> str:
+        """CREATE TABLE statement for a copy of this table with the model's types and the stored
+        calculated columns, built from the same expressions the app uses in queries. Columns that
+        depend on today's date (QUERY_TIME_COLUMNS) are not stored: the app keeps computing them."""
+        check_table_name(target)
+        stored = {n: e for n, e in self.to_derive.items() if n not in QUERY_TIME_COLUMNS}
+        inner = [f"{self.fixes[c]} AS {quote_ident(c)}" if c in self.fixes else quote_ident(c) for c in self.columns]
+        outer = ["*", *(f"{expr} AS {quote_ident(n)}" for n, expr in stored.items())]
+        return "\n".join([
+            f"CREATE OR REPLACE TABLE {quote_table(target)}",
+            "CLUSTER BY (enrollment_date, src_table, enrolling_hcp_region)",
+            "AS",
+            "SELECT\n  " + ",\n  ".join(outer),
+            "FROM (",
+            "  SELECT\n    " + ",\n    ".join(inner),
+            f"  FROM {quote_table(self.name)}",
+            ") AS typed;",
+            "",
+        ])
+
+
+def plan_source(name: str, columns: list[str], column_types: list[str | None],
+                model: SemanticModel = MODEL) -> SourcePlan:
+    existing = {c.lower() for c in columns}
+    to_derive = {n: e for n, e in DERIVED_SOURCE_COLUMNS.items() if n.lower() not in existing}
+    available = existing | {n.lower() for n in to_derive}
+    missing = sorted({d.column for d in model.dimensions.values() if d.column.lower() not in available})
+    kinds = {d.column.lower(): d.kind for d in model.dimensions.values() if not d.derived}
+    types = {c: str(t).lower() for c, t in zip(columns, column_types)}
+    fixes = {c: fix for c, t in types.items() if c.lower() in kinds
+             if (fix := _type_fix(c, t, kinds[c.lower()])) is not None}
+    return SourcePlan(
+        name=name, columns=list(columns), fixes=fixes, to_derive=to_derive, missing=missing,
+        retyped=sorted(c for c in fixes if types[c] in _TEXT_TYPES and kinds[c.lower()] != "string"),
+        converted=sorted(c for c in fixes if types[c] not in _TEXT_TYPES))
+
+
 def _number(value: Any) -> float | None:
     return None if value is None else float(value)
 
@@ -99,6 +162,7 @@ class InsightAcceleratorService:
         self.settings = settings
         self.model = model
         self.schema_info: dict | None = None
+        self.source_plan: SourcePlan | None = None
         self._source_table: str | None = None
         self._builder: QueryBuilder | None = None
         self._lock = threading.Lock()
@@ -134,45 +198,45 @@ class InsightAcceleratorService:
             return self._source_from(name, schema)
         raise DatabaseError("None of the source tables in IA_SOURCE_TABLE could be read. " + " | ".join(failures))
 
+    def resolve_source(self) -> str:
+        """Pick and inspect the source table now (at startup) instead of on the first request."""
+        return self.source_table
+
     def _source_from(self, name: str, schema: QueryResult) -> str:
-        table = quote_table(name)
-        columns = schema.columns
-        existing = {c.lower() for c in columns}
-        to_derive = {n: e for n, e in DERIVED_SOURCE_COLUMNS.items() if n.lower() not in existing}
-        available = existing | {n.lower() for n in to_derive}
-        missing = sorted({d.column for d in self.model.dimensions.values()
-                          if d.column.lower() not in available})
-        kinds = {d.column.lower(): d.kind for d in self.model.dimensions.values() if not d.derived}
-        types = {c: str(t).lower() for c, t in zip(columns, schema.column_types)}
-        fixes = {c: fix for c, t in types.items() if c.lower() in kinds
-                 if (fix := _type_fix(c, t, kinds[c.lower()])) is not None}
-        retyped = sorted(c for c in fixes if types[c] in _TEXT_TYPES and kinds[c.lower()] != "string")
-        converted = sorted(c for c in fixes if types[c] not in _TEXT_TYPES)
+        plan = self.source_plan = self._drop_unneeded_nullif(
+            plan_source(name, schema.columns, schema.column_types, self.model))
         self.schema_info = {
             "table": name,
-            "columns_found": len(columns),
-            "computed_in_backend": sorted(to_derive),
-            "text_columns_typed_in_backend": retyped,
-            "typed_columns_converted_in_backend": converted,
-            "missing_columns": missing,
+            "columns_found": len(plan.columns),
+            "computed_in_backend": sorted(plan.to_derive),
+            "text_columns_typed_in_backend": plan.retyped,
+            "typed_columns_converted_in_backend": plan.converted,
+            "missing_columns": plan.missing,
+            "typed_at_source": not plan.fixes,
         }
-        if missing:
-            log.warning("%s is missing columns used by the model: %s", name, ", ".join(missing))
-        if retyped:
-            log.warning("%s stores these columns as text; casting them in queries: %s", name, ", ".join(retyped))
-        if converted:
-            log.info("%s: converting these columns to the model's form in queries: %s", name, ", ".join(converted))
+        if plan.missing:
+            log.warning("%s is missing columns used by the model: %s", name, ", ".join(plan.missing))
+        if plan.fixes:
+            log.warning("%s: fallback in use, every query casts these columns to the model's types, which "
+                        "blocks Delta data skipping: %s. Create a typed copy with Backend/sql/create_typed_table.sql "
+                        "and list it first in IA_SOURCE_TABLE.", name, ", ".join(sorted(plan.fixes)))
+        return plan.source_from()
 
-        select_typed = None
-        if fixes:
-            names = ", ".join(quote_ident(c) for c in fixes)
-            fixed = ", ".join(f"{expr} AS {quote_ident(c)}" for c, expr in fixes.items())
-            select_typed = f"SELECT * EXCEPT ({names}), {fixed} FROM {table}"
-        if to_derive:  # computed from the typed columns
-            extra = ", ".join(f"{expr} AS {quote_ident(name)}" for name, expr in to_derive.items())
-            inner = f"({select_typed}) AS typed" if select_typed else table
-            return f"(SELECT *, {extra} FROM {inner}) AS source"
-        return f"({select_typed}) AS source" if select_typed else f"{table} AS source"
+    def _drop_unneeded_nullif(self, plan: SourcePlan) -> SourcePlan:
+        """A typed table's text columns get NULLIF(col, 'null') only to undo a CSV load's literal
+        'null'. When that is the only fix left, check once which columns really hold 'null' and
+        keep the fix for those alone (same results), so a typed table is read directly."""
+        nullif_only = set(plan.fixes) - set(plan.retyped) - set(plan.converted)
+        if not plan.fixes or nullif_only != set(plan.fixes):
+            return plan
+        probe = ", ".join(f"MAX(CASE WHEN {quote_ident(c)} = 'null' THEN 1 ELSE 0 END) AS {quote_ident(c)}"
+                          for c in plan.fixes)
+        try:
+            row = self.client.query(f"SELECT {probe} FROM {quote_table(plan.name)}", use_cache=False).rows[0]
+        except DatabaseError as exc:
+            log.warning("Could not check %s for 'null' text; keeping NULLIF on its text columns: %s", plan.name, exc)
+            return plan
+        return dataclasses.replace(plan, fixes={c: e for c, e in plan.fixes.items() if row.get(c)})
 
     def _run(self, query: SqlQuery, **meta) -> QueryResult:
         result = self.client.query(query.sql, query.params)

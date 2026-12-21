@@ -1,0 +1,5 @@
+# Test-only dependencies (not installed by Databricks Apps).
+-r requirements.txt
+pytest>=8
+duckdb>=1.1          # parity tests: GROUPING SETS, typed tables, single-scan slicers
+sqlglot>=30,<31      # translates the app's Databricks SQL to DuckDB in those tests

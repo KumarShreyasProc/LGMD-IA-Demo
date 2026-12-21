@@ -22,7 +22,9 @@ Backend/
 │   ├── api.py               REST routes
 │   ├── config.py            settings from env vars
 │   └── errors.py
-└── tests/                   offline tests (SQLite): test_backend.py (every measure's math)
+├── sql/create_typed_table.sql  typed copy of the source table (see "Typed source table")
+└── tests/                   offline tests: test_backend.py (every measure's math, SQLite);
+                             parity tests on DuckDB need `pip install -r requirements-dev.txt`
 ```
 
 ## Quick start (local)
@@ -146,6 +148,28 @@ trend = service.trend("first_fill", "month").to_dataframe()
 
 `app.yaml` starts the app; host and credentials are injected automatically,
 so no token is needed.
+
+## Typed source table (faster queries)
+
+If the source table stores numbers and dates as text (typical of a CSV upload), the app
+casts them in every query (`TRY_CAST` in a subquery). That works, but it stops Delta from
+skipping files on filters. A typed copy of the table removes the casting:
+
+1. Run [`sql/create_typed_table.sql`](sql/create_typed_table.sql) in a Databricks SQL editor
+   (change the source and target names at the top of the statement if yours differ). It is
+   generated for a table that stores every column as text. For any other table, generate the
+   statement from its real columns, with the same `.env` settings the app uses:
+   `python -m ia_backend.typed_table workspace.default.sample_data_typed > typed.sql`
+2. Put the new table first in `IA_SOURCE_TABLE` in the root `app.yaml`, keeping the old one
+   as a fallback: `workspace.default.sample_data_typed,workspace.default.sample_data`
+3. Grant the app's service principal `SELECT` on the new table, then redeploy.
+4. `GET /api/health/db` should report `"typed_at_source": true`. If it is `false`, the app
+   logs a WARNING at startup naming the columns it still casts.
+
+The copy is a snapshot: rerun the statement whenever the source table is refreshed (for
+example as the last step of the job that loads it). It stores the two quarter-start columns;
+`SP_Start_60d_threshold` and `SP_Start_60d_include_rule` depend on today's date, so the app
+keeps computing them in every query. The source table is resolved once, at startup.
 
 ## Configuration
 
