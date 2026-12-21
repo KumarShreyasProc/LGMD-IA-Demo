@@ -20,6 +20,16 @@ def _load_dotenv() -> None:
     load_dotenv()
 
 
+def _env_seconds(name: str, default: float) -> float:
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        raise ConfigError(f"{name} must be a number of seconds, not '{value}'.") from None
+
+
 def _env_flag(name: str, default: bool = True) -> bool:
     value = os.getenv(name, "").strip().lower()
     if not value:
@@ -39,6 +49,8 @@ class Settings:
     source_table: str = DEFAULT_SOURCE_TABLE  # one table, or comma-separated candidates in order
     cache_ttl_seconds: int = 900
     pool_size: int = 4
+    pool_idle_timeout_seconds: float = 300    # close a pooled connection idle longer than this
+    pool_max_lifetime_seconds: float = 1800   # close a connection older than this
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     # Newer query paths; set to false in the app's environment to go back to the previous ones.
     use_grouping_sets: bool = True          # IA_USE_GROUPING_SETS: /api/query-sets in one query
@@ -49,6 +61,10 @@ class Settings:
             raise ConfigError("IA_SOURCE_TABLE is empty.")
         for name in self.source_tables:
             check_table_name(name, "IA_SOURCE_TABLE ")
+        for name, value in (("IA_POOL_IDLE_TIMEOUT_SECONDS", self.pool_idle_timeout_seconds),
+                            ("IA_POOL_MAX_LIFETIME_SECONDS", self.pool_max_lifetime_seconds)):
+            if not value > 0:
+                raise ConfigError(f"{name} must be greater than 0, not {value}.")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -67,6 +83,8 @@ class Settings:
             source_table=os.getenv("IA_SOURCE_TABLE", DEFAULT_SOURCE_TABLE).strip(),
             cache_ttl_seconds=int(os.getenv("IA_CACHE_TTL_SECONDS", "900")),
             pool_size=max(1, int(os.getenv("IA_POOL_SIZE", "4"))),
+            pool_idle_timeout_seconds=_env_seconds("IA_POOL_IDLE_TIMEOUT_SECONDS", 300),
+            pool_max_lifetime_seconds=_env_seconds("IA_POOL_MAX_LIFETIME_SECONDS", 1800),
             cors_origins=origins or ["*"],
             use_grouping_sets=_env_flag("IA_USE_GROUPING_SETS"),
             use_single_scan_slicers=_env_flag("IA_USE_SINGLE_SCAN_SLICERS"),

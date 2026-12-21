@@ -39,7 +39,8 @@ uvicorn main:app --reload
 
 Open http://localhost:8000/docs for interactive API docs, and hit
 `GET /api/health/db` first: it checks the warehouse connection and reports any
-columns the model expects that `sample_data` doesn't have.
+columns the model expects that `sample_data` doesn't have, plus the connection
+pool (`pool`: idle connections, opened, reused, closed idle, closed at lifetime).
 
 Run the tests (no Databricks needed): `python tests/test_backend.py` or `pytest tests`.
 
@@ -183,6 +184,8 @@ keeps computing them in every query. The source table is resolved once, at start
 | `IA_SOURCE_TABLE` | `workspace.default.sample_data,catalog1.default.welgemda_sample_data` | one table, or comma-separated candidates: the first one the workspace can read is used, so the same app runs on either account |
 | `IA_CACHE_TTL_SECONDS` | 900 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
+| `IA_POOL_IDLE_TIMEOUT_SECONDS` | 300 | a pooled connection idle longer than this is closed (checked when borrowed, and every 60 s in the background) |
+| `IA_POOL_MAX_LIFETIME_SECONDS` | 1800 | a connection older than this is closed when it is next borrowed or returned |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |
 | `IA_USE_GROUPING_SETS` | `true` | `/api/query-sets` runs one GROUPING SETS query; `false` = one query per grouping |
 | `IA_USE_SINGLE_SCAN_SLICERS` | `true` | `/api/filter-options` reads all slicers in one scan (ID slicers keep their own query); `false` = one query per slicer |

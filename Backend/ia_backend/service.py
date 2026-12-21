@@ -261,7 +261,10 @@ class InsightAcceleratorService:
     def health_check(self) -> dict:
         self.client.query("SELECT 1 AS ok", use_cache=False)
         _ = self.builder  # forces the schema check
-        return {"status": "ok", "schema": self.schema_info}
+        out = {"status": "ok", "schema": self.schema_info}
+        if hasattr(self.client, "pool_stats"):
+            out["pool"] = self.client.pool_stats()
+        return out
 
     # ---- visuals ------------------------------------------------------------ #
     def query(self, measures: Iterable[str] = (), dimensions: Iterable[str] = (),

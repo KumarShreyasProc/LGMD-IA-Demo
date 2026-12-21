@@ -4,13 +4,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import queue
 import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
 from .config import Settings
 from .errors import DatabaseError
@@ -117,10 +116,22 @@ class DatabricksClient:
     (this is what a Databricks App's service principal uses automatically).
     """
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, clock: Callable[[], float] = time.monotonic,
+                 cleanup_interval: float = 60.0):
         self.settings = settings
-        self._pool: queue.LifoQueue = queue.LifoQueue(maxsize=settings.pool_size)
         self.cache = _TTLCache(settings.cache_ttl_seconds)
+        self._clock = clock
+        # Idle connections, most recently returned last (LIFO): (conn, created_at, last_used_at).
+        self._pool: list[tuple[Any, float, float]] = []
+        self._created: dict[int, float] = {}   # id(conn) -> created_at, for borrowed connections
+        self._lock = threading.Lock()
+        self._closed = False
+        self.stats = {"opened": 0, "reused": 0, "closed_idle": 0, "closed_lifetime": 0,
+                      "closed_error": 0, "closed_pool_full": 0}
+        self._stop = threading.Event()
+        self._cleaner = threading.Thread(target=self._cleanup_loop, args=(cleanup_interval,),
+                                         name="ia-pool-cleanup", daemon=True)
+        self._cleaner.start()
 
     # ---- connections --------------------------------------------------- #
     def _connect(self):
@@ -139,17 +150,62 @@ class DatabricksClient:
             kwargs["credentials_provider"] = lambda: cfg.authenticate
         return sql.connect(**kwargs)
 
+    def _expired(self, created_at: float, last_used_at: float, now: float) -> str | None:
+        """Why a pooled connection must close ("lifetime" / "idle"), or None if it can be reused."""
+        if now - created_at > self.settings.pool_max_lifetime_seconds:
+            return "lifetime"
+        if now - last_used_at > self.settings.pool_idle_timeout_seconds:
+            return "idle"
+        return None
+
     def _acquire(self):
-        try:
-            return self._pool.get_nowait(), True
-        except queue.Empty:
-            return self._connect(), False
+        """A pooled connection that is neither idle too long nor too old (reused=True), else a new one."""
+        stale: list[tuple[Any, str]] = []
+        found = None
+        with self._lock:
+            now = self._clock()
+            while self._pool:
+                conn, created_at, last_used_at = self._pool.pop()
+                reason = self._expired(created_at, last_used_at, now)
+                if reason:
+                    stale.append((conn, reason))
+                    continue
+                found = (conn, created_at)
+                self.stats["reused"] += 1
+                break
+        for conn, reason in stale:
+            self._close(conn, reason)
+        if found:
+            conn, created_at = found
+            with self._lock:
+                self._created[id(conn)] = created_at
+            return conn, True
+        conn = self._connect()
+        with self._lock:
+            self.stats["opened"] += 1
+            self._created[id(conn)] = self._clock()
+        return conn, False
 
     def _release(self, conn) -> None:
-        try:
-            self._pool.put_nowait(conn)
-        except queue.Full:
-            self._discard(conn)
+        with self._lock:
+            now = self._clock()
+            created_at = self._created.pop(id(conn), now)
+            if self._closed:
+                reason = "pool_full"  # shutting down: nothing is pooled any more
+            elif now - created_at > self.settings.pool_max_lifetime_seconds:
+                reason = "lifetime"
+            elif len(self._pool) >= self.settings.pool_size:
+                reason = "pool_full"
+            else:
+                self._pool.append((conn, created_at, now))
+                return
+        self._close(conn, reason)
+
+    def _close(self, conn, reason: str) -> None:
+        with self._lock:
+            self._created.pop(id(conn), None)
+            self.stats[f"closed_{reason}"] += 1
+        self._discard(conn)
 
     @staticmethod
     def _discard(conn) -> None:
@@ -158,12 +214,45 @@ class DatabricksClient:
         except Exception:  # noqa: BLE001 - closing a broken connection may fail
             pass
 
-    def close(self) -> None:
-        while True:
+    def cleanup(self) -> int:
+        """Closes pooled connections that sat idle too long or passed their lifetime. Borrowed
+        connections are not in the pool, so they are never touched. Returns how many closed."""
+        with self._lock:
+            now = self._clock()
+            keep, stale = [], []
+            for entry in self._pool:
+                reason = self._expired(entry[1], entry[2], now)
+                (stale if reason else keep).append((entry, reason))
+            self._pool = [entry for entry, _ in keep]
+        for (conn, _, _), reason in stale:
+            self._close(conn, reason)
+        if stale:
+            log.debug("Pool cleanup closed %d connection(s): %s", len(stale),
+                      ", ".join(sorted({reason for _, reason in stale})))
+        return len(stale)
+
+    def _cleanup_loop(self, interval: float) -> None:
+        while not self._stop.wait(interval):
             try:
-                self._discard(self._pool.get_nowait())
-            except queue.Empty:
-                break
+                self.cleanup()
+            except Exception:  # noqa: BLE001 - the cleanup thread must never die
+                log.exception("Connection pool cleanup failed")
+
+    def pool_stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"idle": len(self._pool), "opened": self.stats["opened"], "reused": self.stats["reused"],
+                    "closed_idle": self.stats["closed_idle"], "closed_lifetime": self.stats["closed_lifetime"]}
+
+    def close(self) -> None:
+        """Stops the cleanup thread, then closes every pooled connection."""
+        self._stop.set()
+        if self._cleaner.is_alive() and self._cleaner is not threading.current_thread():
+            self._cleaner.join(timeout=5)
+        with self._lock:
+            self._closed = True
+            pooled, self._pool = self._pool, []
+        for conn, _, _ in pooled:
+            self._discard(conn)
 
     # ---- queries ------------------------------------------------------- #
     def query(self, sql: str, params: dict[str, Any] | None = None,
@@ -199,7 +288,7 @@ class DatabricksClient:
             try:
                 result = self._fetch(conn, sql, params, max_rows)
             except Exception as exc:  # noqa: BLE001
-                self._discard(conn)
+                self._close(conn, "error")
                 if attempt == 1 and reused:  # pooled connection may have expired: retry once
                     log.info("Retrying query on a fresh connection after: %s", exc)
                     continue
