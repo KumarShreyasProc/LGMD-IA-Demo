@@ -20,7 +20,8 @@ from .config import Settings, check_table_name, quote_table
 from .db import QueryResult
 from .errors import DatabaseError
 from .request_context import submit
-from .query_builder import MAX_DETAIL_ROWS, QueryBuilder, SqlQuery, merge_filters, quote_ident
+from .query_builder import (LEVEL, MAX_AGGREGATE_ROWS, MAX_DETAIL_ROWS, GroupingSet, QueryBuilder, SqlQuery,
+                            grouping_level, merge_filters, quote_ident)
 from .semantic_model import DATE_BASES, DERIVED_SOURCE_COLUMNS, MODEL, QUERY_TIME_COLUMNS, SemanticModel
 
 log = logging.getLogger(__name__)
@@ -267,6 +268,51 @@ class InsightAcceleratorService:
               limit: int | None = None) -> QueryResult:
         """Generic: any measures grouped by any dimensions (tables, matrices, custom charts)."""
         return self._run(self.builder.aggregate(measures, dimensions, filters, order_by, limit))
+
+    def query_sets(self, measures: Iterable[str], dimensions: Iterable[str], sets: Iterable[Any],
+                   filters: Filters = None, order_by: Iterable[str] | None = None,
+                   limit: int | None = None) -> dict:
+        """Several groupings of the same measures (a matrix's levels, subtotals and grand total)
+        in one query (GROUPING SETS). Each set returns what query(measures, set, filters, order,
+        limit) returns, and `truncated` when that grouping had more than `limit` rows. Ratios are
+        computed by SQL per grouping, never added up here."""
+        builder = self.builder
+        meas, dims, parsed = builder.parse_sets(measures, dimensions, sets, order_by)
+        if self.settings.use_grouping_sets:
+            per_set = self._sets_in_one_query(meas, dims, parsed, filters, order_by, limit)
+        else:
+            per_set = self._sets_one_by_one(meas, parsed, filters, limit)
+        return {"fields": [self.model.field_meta(c) for c in [*dims, *meas]],
+                "sets": [{"dimensions": gs.dimensions, "rows": rows, "truncated": cut}
+                         for gs, (rows, cut) in zip(parsed, per_set)]}
+
+    def _sets_in_one_query(self, meas, dims, parsed, filters, order_by, limit) -> list[tuple[list, bool]]:
+        sets = [{"dimensions": gs.dimensions, "order_by": gs.order_by} for gs in parsed]
+        result = self.client.query(*dataclasses.astuple(
+            self.builder.grouping_sets(meas, dims, sets, filters, order_by, limit)))
+        by_level: dict[int, list[dict]] = {}
+        for row in result.rows:  # GROUPING_ID, not NULL checks, says which grouping a row is
+            by_level.setdefault(int(row[LEVEL]), []).append(row)
+        out = []
+        for gs in parsed:
+            rows = by_level.get(grouping_level(gs.dimensions, dims), [])
+            cut = limit is not None and len(rows) > limit
+            keep = rows[:limit] if limit is not None else rows
+            out.append(([{**{d: r[d] for d in gs.dimensions}, **{m: r[m] for m in meas}} for r in keep], cut))
+        return out
+
+    def _sets_one_by_one(self, meas, parsed, filters, limit) -> list[tuple[list, bool]]:
+        """IA_USE_GROUPING_SETS=false: one query per grouping, as before, run concurrently."""
+        probe = limit + 1 if limit is not None and limit < MAX_AGGREGATE_ROWS else limit
+
+        def load(gs: GroupingSet) -> tuple[list, bool]:
+            rows = self._run(self.builder.aggregate(meas, gs.dimensions, filters, gs.order_by, probe)).rows
+            cut = limit is not None and (len(rows) > limit or (probe == limit and len(rows) >= limit))
+            return (rows[:limit] if limit is not None else rows), cut
+
+        with ThreadPoolExecutor(max_workers=min(len(parsed), self.settings.pool_size)) as pool:
+            jobs = [submit(pool, load, gs) for gs in parsed]
+            return [job.result() for job in jobs]
 
     def kpis(self, filters: Filters = None, measures: Iterable[str] | None = None) -> dict:
         """One row of headline numbers for the KPI cards."""

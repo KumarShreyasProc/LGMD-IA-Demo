@@ -20,6 +20,17 @@ def _load_dotenv() -> None:
     load_dotenv()
 
 
+def _env_flag(name: str, default: bool = True) -> bool:
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{name} must be true or false, not '{value}'.")
+
+
 @dataclass(frozen=True)
 class Settings:
     server_hostname: str = ""
@@ -29,6 +40,9 @@ class Settings:
     cache_ttl_seconds: int = 900
     pool_size: int = 4
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
+    # Newer query paths; set to false in the app's environment to go back to the previous ones.
+    use_grouping_sets: bool = True          # IA_USE_GROUPING_SETS: /api/query-sets in one query
+    use_single_scan_slicers: bool = True    # IA_USE_SINGLE_SCAN_SLICERS: slicer values in one scan
 
     def __post_init__(self) -> None:
         if not self.source_tables:
@@ -54,6 +68,8 @@ class Settings:
             cache_ttl_seconds=int(os.getenv("IA_CACHE_TTL_SECONDS", "900")),
             pool_size=max(1, int(os.getenv("IA_POOL_SIZE", "4"))),
             cors_origins=origins or ["*"],
+            use_grouping_sets=_env_flag("IA_USE_GROUPING_SETS"),
+            use_single_scan_slicers=_env_flag("IA_USE_SINGLE_SCAN_SLICERS"),
         )
 
     @property

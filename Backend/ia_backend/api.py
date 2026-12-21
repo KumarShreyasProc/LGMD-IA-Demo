@@ -43,6 +43,19 @@ class QueryRequest(Filtered):
     limit: int | None = Field(None, ge=1, description=f"Defaults to {DEFAULT_QUERY_LIMIT}; at most {MAX_AGGREGATE_ROWS}")
 
 
+class GroupingSetSpec(BaseModel):
+    dimensions: list[str] = Field(default_factory=list)
+    order_by: list[str] | None = Field(None, description="Default: the request's order_by")
+
+
+class QuerySetsRequest(Filtered):
+    measures: list[str] = Field(default_factory=list)
+    dimensions: list[str] = Field(default_factory=list, description="Every dimension any set uses (at most 6)")
+    sets: list[GroupingSetSpec] = Field(..., description="Groupings to return (at most 16); [] = grand total")
+    order_by: list[str] = Field(default_factory=list)
+    limit: int | None = Field(None, ge=1, description=f"Rows per set; defaults to {DEFAULT_QUERY_LIMIT}")
+
+
 class KpiRequest(Filtered):
     measures: list[str] | None = None
 
@@ -101,6 +114,15 @@ def meta(request: Request):
 def query(body: QueryRequest, request: Request):
     return _service(request).query(body.measures, body.dimensions, body.filters,
                                    body.order_by, body.limit or DEFAULT_QUERY_LIMIT).as_dict()
+
+
+@router.post("/query-sets")
+def query_sets(body: QuerySetsRequest, request: Request):
+    """Several groupings in one query (matrix levels, subtotals, grand total). Each set's rows are
+    what /api/query returns for that grouping; `truncated` = it had more than `limit` rows."""
+    sets = [s.model_dump(exclude_none=True) for s in body.sets]
+    return _service(request).query_sets(body.measures, body.dimensions, sets, body.filters,
+                                        body.order_by, body.limit or DEFAULT_QUERY_LIMIT)
 
 
 @router.post("/kpis")

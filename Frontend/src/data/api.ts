@@ -21,6 +21,14 @@ export interface FieldMeta {
   decimals?: number;
 }
 export interface QueryResult { columns: string[]; fields: FieldMeta[]; rows: Row[] }
+export interface QuerySetsRequest {
+  measures: string[];
+  dimensions: string[];
+  sets: { dimensions: string[]; order_by?: string[] }[];
+  filters: ApiFilters;
+  limit?: number;
+}
+export interface QuerySetsResult { fields: FieldMeta[]; sets: { dimensions: string[]; rows: Row[]; truncated: boolean }[] }
 export interface KpiResult { values: Row; fields: FieldMeta[] }
 export interface PatientsResult extends QueryResult { total: number; limit: number; offset: number }
 export interface MeasureMeta { name: string; label: string; description: string; format: string; decimals: number; expression?: string }
@@ -49,6 +57,8 @@ export const api = {
   meta: () => request<Meta>('meta'),
   query: (body: { measures: string[]; dimensions: string[]; filters: ApiFilters; order_by?: string[]; limit?: number }) =>
     request<QueryResult>('query', body),
+  /** Several groupings in one query (matrix levels, subtotals, grand total). */
+  querySets: (body: QuerySetsRequest) => request<QuerySetsResult>('query-sets', body),
   kpis: (measures: string[], filters: ApiFilters = {}) => request<KpiResult>('kpis', { measures, filters }),
   trend: (body: { date_basis: DateBasis; grain: 'month'; measures: string[]; filters: ApiFilters }) =>
     request<QueryResult>('trend', body),

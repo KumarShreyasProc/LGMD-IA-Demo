@@ -26,6 +26,10 @@ from .semantic_model import Dimension, SemanticModel
 
 MAX_AGGREGATE_ROWS = 50_000
 MAX_DETAIL_ROWS = 10_000
+MAX_SET_DIMENSIONS = 6    # grouping_sets: dimensions in one request
+MAX_GROUPING_SETS = 16    # grouping_sets: groupings in one request
+LEVEL = "__level"         # grouping_sets helper columns, dropped by the service
+RANK = "__rn"
 
 _COMPARISON_OPS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 SUPPORTED_OPERATORS = (*_COMPARISON_OPS, "in", "not_in", "between", "is_null", "contains")
@@ -35,6 +39,20 @@ SUPPORTED_OPERATORS = (*_COMPARISON_OPS, "in", "not_in", "between", "is_null", "
 class SqlQuery:
     sql: str
     params: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class GroupingSet:
+    dimensions: list[str]   # canonical dimension names, a subset of the request's dimensions
+    order_by: list[str]     # as sent ("-name" / "name desc"), checked against this set's columns
+
+
+def grouping_level(set_dimensions: Iterable[str], dimensions: list[str]) -> int:
+    """GROUPING_ID of a set over `dimensions`: bit = 1 when the column is rolled up,
+    the first dimension is the highest bit (as in Databricks and DuckDB)."""
+    present = set(set_dimensions)
+    n = len(dimensions)
+    return sum(1 << (n - 1 - i) for i, d in enumerate(dimensions) if d not in present)
 
 
 def quote_ident(name: str) -> str:
@@ -148,6 +166,100 @@ class QueryBuilder:
         if n:
             sql.append(f"LIMIT {n}")
         return SqlQuery("\n".join(sql), params.values)
+
+    def parse_sets(self, measures: Iterable[str], dimensions: Iterable[str], sets: Iterable[Any],
+                   order_by: Iterable[str] | None = ()) -> tuple[list[str], list[str], list[GroupingSet]]:
+        """Checks a grouping-sets request; returns canonical (measures, dimensions, sets). A set is a
+        list of dimension names or {"dimensions": [...], "order_by": [...]} (default: `order_by`)."""
+        dims = [self.model.dimension(n).name for n in dimensions]
+        meas = [self.model.measure(n).name for n in measures]
+        if len(set(dims)) != len(dims) or len(set(dims + meas)) != len(dims + meas):
+            raise QueryError("Each dimension/measure can only be selected once per query.")
+        if len(dims) > MAX_SET_DIMENSIONS:
+            raise QueryError(f"At most {MAX_SET_DIMENSIONS} dimensions per grouping-sets query.")
+        parsed: list[GroupingSet] = []
+        for item in sets:
+            if isinstance(item, Mapping):
+                names, order = item.get("dimensions") or [], item.get("order_by")
+            else:
+                names, order = item, None
+            if isinstance(names, str) or not isinstance(names, (list, tuple)):
+                raise QueryError("Each grouping set is a list of dimension names.")
+            set_dims = [self.model.dimension(n).name for n in names]
+            if outside := [d for d in set_dims if d not in dims]:
+                raise QueryError(f"Grouping set uses {', '.join(outside)}, which is not in 'dimensions'.")
+            if len(set(set_dims)) != len(set_dims):
+                raise QueryError("A grouping set lists a dimension twice.")
+            order = list(order_by or ()) if order is None else list(order)
+            selected = set(set_dims) | set(meas)
+            for o in order:
+                self._selected_alias(_parse_order(o)[0], selected)  # must be in this set
+            parsed.append(GroupingSet(set_dims, order))
+        if not parsed or len(parsed) > MAX_GROUPING_SETS:
+            raise QueryError(f"Send between 1 and {MAX_GROUPING_SETS} grouping sets.")
+        if not dims and not meas:
+            raise QueryError("Select at least one measure or dimension.")
+        return meas, dims, parsed
+
+    def grouping_sets(self, measures: Iterable[str], dimensions: Iterable[str], sets: Iterable[Any],
+                      filters: Mapping[str, Any] | None = None, order_by: Iterable[str] | None = (),
+                      limit: int | None = None) -> SqlQuery:
+        """One query for several groupings (GROUP BY GROUPING SETS). Each grouping keeps its own
+        top `limit` rows in its own order; one extra row is read per grouping so the caller can
+        tell it was cut. Rows carry `__level` (GROUPING_ID) and `__rn` (rank within the grouping)."""
+        meas, dims, parsed = self.parse_sets(measures, dimensions, sets, order_by)
+        by_name = {n: self.model.dimension(n) for n in dims}
+        measure_exprs = [self.model.measure(m) for m in meas]
+        params = _Params()
+
+        levels: dict[int, GroupingSet] = {}
+        for gs in parsed:
+            levels.setdefault(grouping_level(gs.dimensions, dims), gs)
+
+        select = [f"{by_name[d].expr} AS {quote_ident(d)}" for d in dims]
+        select += [f"{m.expr} AS {quote_ident(m.name)}" for m in measure_exprs]
+        level_expr = f"GROUPING_ID({', '.join(by_name[d].expr for d in dims)})" if dims else "0"
+        inner = ["SELECT\n  " + ",\n  ".join([*select, f"{level_expr} AS {quote_ident(LEVEL)}"]),
+                 f"FROM {self.source_from}"]
+        where = self._where(filters, params)
+        if where:
+            inner.append(f"WHERE {where}")
+        if dims:
+            groups = ", ".join("(" + ", ".join(by_name[d].expr for d in gs.dimensions) + ")"
+                               for gs in levels.values())
+            inner.append(f"GROUP BY GROUPING SETS ({groups})")
+
+        # One ROW_NUMBER per distinct ordering; each level reads the one for its own order.
+        by_order: dict[str, list[int]] = {}
+        for level, gs in levels.items():
+            by_order.setdefault(self._order_sql(gs.order_by, set(gs.dimensions) | set(meas)), []).append(level)
+        lvl = quote_ident(LEVEL)
+
+        def rank(order_sql: str) -> str:
+            return f"ROW_NUMBER() OVER (PARTITION BY {lvl}{' ORDER BY ' + order_sql if order_sql else ''})"
+
+        if len(by_order) == 1:
+            rank_expr = rank(next(iter(by_order)))
+        else:
+            rank_expr = "CASE " + " ".join(
+                f"WHEN {lvl} IN ({', '.join(str(n) for n in lvls)}) THEN {rank(o)}"
+                for o, lvls in by_order.items()) + " END"
+        columns = ", ".join(quote_ident(c) for c in [*dims, *meas, LEVEL])
+        sql = [f"SELECT {columns}, {quote_ident(RANK)}",
+               f"FROM (SELECT {columns}, {rank_expr} AS {quote_ident(RANK)}",
+               "FROM (\n" + "\n".join(inner) + "\n) AS agg) AS ranked"]
+        n = _limit(limit, MAX_AGGREGATE_ROWS)
+        if n:
+            sql.append(f"WHERE {quote_ident(RANK)} <= {n + 1}")
+        sql.append(f"ORDER BY {lvl}, {quote_ident(RANK)}")
+        return SqlQuery("\n".join(sql), params.values)
+
+    def _order_sql(self, order_by: Iterable[str], selected: set[str]) -> str:
+        items = []
+        for item in order_by:
+            name, desc = _parse_order(item)
+            items.append(f"{quote_ident(self._selected_alias(name, selected))} {'DESC' if desc else 'ASC'} NULLS LAST")
+        return ", ".join(items)
 
     def detail(self, columns: Iterable[str], filters: Mapping[str, Any] | None = None,
                order_by: Iterable[str] | None = (), limit: int = 100, offset: int = 0) -> SqlQuery:

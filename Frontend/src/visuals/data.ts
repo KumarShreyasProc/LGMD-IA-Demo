@@ -37,16 +37,10 @@ const isAdditive = (m?: MeasureMeta) => !!m?.expression && /^(COALESCE\()?SUM\(/
 
 function useVisualData(config: VisualConfig | null, filters: ApiFilters, dims: Map<string, DimensionMeta>, measures: MeasureMeta[]): Loadable<VisualData> {
   const plan = config && buildPlan(config, filters, dims);
-  const res = useApi(plan ? JSON.stringify(['visual', plan]) : null, async () => {
-    const run = (q: Query | null) => (q ? api.query(q) : Promise.resolve(null));
-    const [levels, rowTotals, columnTotals, grand] = await Promise.all([
-      Promise.all(plan!.levels.map(run)), Promise.all(plan!.rowTotals.map(run)), run(plan!.columnTotals), run(plan!.grand),
-    ]);
-    return { levels: levels as QueryResult[], rowTotals: rowTotals as QueryResult[], columnTotals, grand };
-  });
+  const res = useApi(plan ? JSON.stringify(['visual', plan]) : null, () => loadPlan(plan!));
   if (!config || !res.data) return { loading: res.loading, error: res.error };
 
-  const { levels, rowTotals, columnTotals, grand } = res.data;
+  const { levels, rowTotals, columnTotals, grand, cut } = res.data;
   const all = [...levels, ...rowTotals, columnTotals, grand].filter((r): r is QueryResult => r !== null);
   const fields = Object.assign({}, ...all.map((r) => byName(r.fields))) as Record<string, FieldMeta>;
   const first = config.values[0];
@@ -66,14 +60,68 @@ function useVisualData(config: VisualConfig | null, filters: ApiFilters, dims: M
       columnValues: shown.sort((a, b) => compareValues(a, b)),
       columnCount: ranked.length,
       additive: new Set(config.values.filter((v) => isAdditive(measures.find((m) => m.name === v)))),
-      truncated: all.some((r) => r.rows.length >= ROW_LIMIT),
+      truncated: cut ?? all.some((r) => r.rows.length >= ROW_LIMIT),
     },
   };
 }
 
 interface Query { measures: string[]; dimensions: string[]; filters: ApiFilters; order_by?: string[]; limit?: number }
+type Plan = ReturnType<typeof queryPlan>;
+interface Loaded { levels: QueryResult[]; rowTotals: QueryResult[]; columnTotals: QueryResult | null; grand: QueryResult | null; cut?: boolean }
 
+/**
+ * The groupings a visual needs (levels, row totals, column totals, grand total) as ONE
+ * /api/query-sets request, plus each set's role. Every grouping keeps its own order and row
+ * limit, and its ratios are computed by SQL. `request` is null when the visual has more
+ * dimensions or groupings than one request allows; those load one query per grouping.
+ */
 export function buildPlan(config: VisualConfig, filters: ApiFilters, dims: Map<string, DimensionMeta>) {
+  const queries = queryPlan(config, filters, dims);
+  const roles: { role: 'level' | 'rowTotal' | 'columnTotals' | 'grand'; query: Query }[] = [
+    ...queries.levels.map((query) => ({ role: 'level' as const, query })),
+    ...queries.rowTotals.map((query) => ({ role: 'rowTotal' as const, query })),
+    ...(queries.columnTotals ? [{ role: 'columnTotals' as const, query: queries.columnTotals }] : []),
+    ...(queries.grand ? [{ role: 'grand' as const, query: queries.grand }] : []),
+  ];
+  const dimensions = [...new Set(roles.flatMap((r) => r.query.dimensions))];
+  const fits = dimensions.length <= MAX_SET_DIMENSIONS && roles.length <= MAX_GROUPING_SETS;
+  return {
+    queries,
+    roles: roles.map((r) => r.role),
+    request: fits ? {
+      measures: config.values, dimensions, filters, limit: ROW_LIMIT,
+      sets: roles.map((r) => ({ dimensions: r.query.dimensions, order_by: r.query.order_by ?? [] })),
+    } : null,
+  };
+}
+const MAX_SET_DIMENSIONS = 6;  // backend limits for one /api/query-sets request
+const MAX_GROUPING_SETS = 16;
+
+async function loadPlan(plan: ReturnType<typeof buildPlan>): Promise<Loaded> {
+  if (!plan.request) return loadQueries(plan.queries);
+  const res = await api.querySets(plan.request);
+  const out: Loaded = { levels: [], rowTotals: [], columnTotals: null, grand: null, cut: res.sets.some((s) => s.truncated) };
+  res.sets.forEach((set, i) => {
+    const result: QueryResult = { columns: [...set.dimensions, ...plan.request!.measures], fields: res.fields, rows: set.rows };
+    const role = plan.roles[i];
+    if (role === 'level') out.levels.push(result);
+    else if (role === 'rowTotal') out.rowTotals.push(result);
+    else if (role === 'columnTotals') out.columnTotals = result;
+    else out.grand = result;
+  });
+  return out;
+}
+
+async function loadQueries(plan: Plan): Promise<Loaded> {
+  const run = (q: Query | null) => (q ? api.query(q) : Promise.resolve(null));
+  const [levels, rowTotals, columnTotals, grand] = await Promise.all([
+    Promise.all(plan.levels.map(run)), Promise.all(plan.rowTotals.map(run)), run(plan.columnTotals), run(plan.grand),
+  ]);
+  return { levels: levels as QueryResult[], rowTotals: rowTotals as QueryResult[], columnTotals, grand };
+}
+
+/** One /api/query per grouping (each with its own order and row limit). */
+function queryPlan(config: VisualConfig, filters: ApiFilters, dims: Map<string, DimensionMeta>) {
   const { type, rows, columns, values } = config;
   const byValue = [`-${values[0]}`];
   // Date axes read left to right; everything else largest first (the row limit keeps the largest).
