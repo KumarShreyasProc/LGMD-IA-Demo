@@ -5,6 +5,7 @@ import logging
 import queue
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -43,10 +44,13 @@ def _plain(value: Any) -> Any:
 
 
 class _TTLCache:
+    """Thread-safe result cache: entries expire after `ttl_seconds`; when full, the least
+    recently used entry is evicted (a hit makes an entry the most recently used)."""
+
     def __init__(self, ttl_seconds: int, max_entries: int = 512):
         self.ttl = ttl_seconds
         self.max_entries = max_entries
-        self._data: dict[Any, tuple[float, QueryResult]] = {}
+        self._data: OrderedDict[Any, tuple[float, QueryResult]] = OrderedDict()
         self._lock = threading.Lock()
 
     def get(self, key):
@@ -54,22 +58,34 @@ class _TTLCache:
             return None
         with self._lock:
             hit = self._data.get(key)
-            if hit and hit[0] > time.monotonic():
-                return hit[1]
-            self._data.pop(key, None)
-            return None
+            if hit is None:
+                return None
+            if hit[0] <= time.monotonic():
+                del self._data[key]
+                return None
+            self._data.move_to_end(key)
+            return hit[1]
 
     def set(self, key, value: QueryResult) -> None:
         if self.ttl <= 0:
             return
         with self._lock:
-            if len(self._data) >= self.max_entries:
-                self._data.pop(next(iter(self._data)))  # drop oldest entry
-            self._data[key] = (time.monotonic() + self.ttl, value)
+            now = time.monotonic()
+            self._data[key] = (now + self.ttl, value)
+            self._data.move_to_end(key)
+            if len(self._data) > self.max_entries:
+                for stale in [k for k, (expires, _) in self._data.items() if expires <= now]:
+                    del self._data[stale]
+            while len(self._data) > self.max_entries:
+                self._data.popitem(last=False)
 
     def clear(self) -> None:
         with self._lock:
             self._data.clear()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._data)
 
 
 class DatabricksClient:
