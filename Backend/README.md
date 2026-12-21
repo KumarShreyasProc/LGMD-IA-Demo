@@ -91,6 +91,8 @@ All POST bodies accept `filters` (see below).
 | `POST /api/trend` | time series | `{"date_basis": "enrollment", "grain": "month", "start": "2025-01-01"}` |
 | `POST /api/funnel` | written → initiated → non-FT → paid | `{"filters": {...}}` |
 | `POST /api/patients` | patient detail table (paged) | `{"limit": 100, "offset": 0}` |
+| `POST /api/query-sets` | several groupings in one query (matrix levels, subtotals, grand total) | `{"measures": [...], "dimensions": ["a", "b"], "sets": [{"dimensions": ["a", "b"]}, {"dimensions": ["a"]}, {"dimensions": []}], "limit": 5000}` |
+| `POST /api/patients/export` | CSV of the patient table (first 10,000 rows) | `{"columns": [...], "filters": {...}, "order_by": ["-enrollment_date"], "labels": {"crx_ptnt_id": "Patient ID"}}` |
 | `POST /api/filter-options` | slicer dropdown values (cascading) | `{"dimensions": ["prgrm_nm", "enrolling_hcp_area"]}` |
 | `POST /api/query` | anything else (matrix, custom chart) | `{"measures": [...], "dimensions": [...], "order_by": ["-new_patients_written"]}` |
 | `POST /api/patients-on-drug` | monthly patients on drug (new + continuing), discontinuations, monthly discontinuation rate, launch-cohort (first 4 months of first fills) cumulative discontinuation | `{"filters": {...}}` |
@@ -182,6 +184,12 @@ keeps computing them in every query. The source table is resolved once, at start
 | `IA_CACHE_TTL_SECONDS` | 900 | 0 disables caching |
 | `IA_POOL_SIZE` | 4 | warehouse connections kept open |
 | `IA_CORS_ORIGINS` | `*` | comma-separated frontend URLs |
+| `IA_USE_GROUPING_SETS` | `true` | `/api/query-sets` runs one GROUPING SETS query; `false` = one query per grouping |
+| `IA_USE_SINGLE_SCAN_SLICERS` | `true` | `/api/filter-options` reads all slicers in one scan (ID slicers keep their own query); `false` = one query per slicer |
+
+Both flags only switch between query paths that return the same results (tests/test_query_sets.py,
+tests/test_slicers.py); set one to `false` in `app.yaml` and restart the app to go back.
+`/api/query` without a `limit` returns at most 5,000 rows.
 
 ## Things to verify against the native dashboard
 

@@ -306,6 +306,50 @@ class QueryBuilder:
         sql.append(f"LIMIT {_limit(limit, MAX_DETAIL_ROWS)}")
         return SqlQuery("\n".join(sql), params.values)
 
+    def slicer_values(self, slicers: Iterable[str], filters: Mapping[str, Any] | None = None,
+                      limit: int = 500) -> SqlQuery:
+        """Values of several slicers in one scan. Each slicer respects every active filter except
+        its own: filters on this request's slicers become a FILTER clause per slicer, the others go
+        in the WHERE once. Per slicer: `<name>__values` = its first `limit` distinct non-blank
+        values, sorted; `<name>__blank` = 1 if it has blanks (collect_set drops NULLs)."""
+        names = [self.model.dimension(n).name for n in slicers]
+        if not names or len(set(names)) != len(names):
+            raise QueryError("List each slicer once.")
+        if filters is not None and not isinstance(filters, Mapping):
+            raise QueryError("filters must be an object keyed by dimension name.")
+        n = _limit(limit, MAX_DETAIL_ROWS)
+        params = _Params()
+        own: dict[str, str] = {}      # slicer -> its filter condition
+        shared: list[str] = []
+        for key, spec in (filters or {}).items():
+            dim = self.model.dimension(key)
+            clause = " AND ".join(f"({c})" for c in self._compile(dim, normalize_filter_spec(spec), params))
+            if not clause:
+                continue
+            if dim.name in names:
+                own[dim.name] = f"{own[dim.name]} AND {clause}" if dim.name in own else clause
+            else:
+                shared.append(clause)
+
+        select = []
+        for name in names:
+            expr = self.model.dimension(name).expr
+            cond = " AND ".join(c for other, c in own.items() if other != name)
+            select.append(f"{self.sorted_values(expr, cond, n)} AS {quote_ident(name + '__values')}")
+            blank = f"MAX(CASE WHEN {expr} IS NULL THEN 1 ELSE 0 END)" + (f" FILTER (WHERE {cond})" if cond else "")
+            select.append(f"{blank} AS {quote_ident(name + '__blank')}")
+        sql = ["SELECT\n  " + ",\n  ".join(select), f"FROM {self.source_from}"]
+        if shared:
+            sql.append("WHERE " + " AND ".join(shared))
+        return SqlQuery("\n".join(sql), params.values)
+
+    @staticmethod
+    def sorted_values(expr: str, cond: str, limit: int) -> str:
+        """Sorted distinct non-NULL values (first `limit`) of rows meeting `cond`; Databricks SQL.
+        The dialect hook for tests on other engines."""
+        where = f" FILTER (WHERE {cond})" if cond else ""
+        return f"slice(array_sort(collect_set({expr}){where}), 1, {limit})"
+
     # ------------------------------------------------------------------ #
     def _selected_alias(self, name: str, selected: set[str]) -> str:
         for lookup in (self.model.measure, self.model.dimension):

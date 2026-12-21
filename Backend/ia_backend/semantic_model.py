@@ -29,6 +29,7 @@ class Dimension:
     expr: str          # SQL expression over alias `source`
     column: str        # base column it reads (used to check the table has it)
     derived: bool = False  # True = added for this app, not in the metric view
+    high_cardinality: bool = False  # IDs: slicer values come from their own DISTINCT query
 
 
 @dataclass(frozen=True)
@@ -135,11 +136,16 @@ total_shipments                  | number    | Shipment records for the patient 
 """
 
 
+# One value per patient, HCP or payer: too many values to collect in the shared slicer scan.
+HIGH_CARDINALITY = frozenset({"crx_ptnt_id", "ltst_sp_ptnt_id", "enrollment_hcp_id", "enrollment_crx_pyr_id"})
+
+
 def _parse_dimensions(table: str) -> list[Dimension]:
     dims = []
     for line in table.strip().splitlines():
         name, kind, label = (part.strip() for part in line.split("|", 2))
-        dims.append(Dimension(name=name, label=label, kind=kind, expr=f"source.{name}", column=name))
+        dims.append(Dimension(name=name, label=label, kind=kind, expr=f"source.{name}", column=name,
+                              high_cardinality=name in HIGH_CARDINALITY))
     return dims
 
 

@@ -14,7 +14,7 @@ pytest.importorskip("sqlglot")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from duck import DuckClient, load_table, to_duckdb  # noqa: E402
+from duck import DuckClient, duck_service, load_table, to_duckdb  # noqa: E402
 from ia_backend.config import Settings  # noqa: E402
 from ia_backend.semantic_model import DERIVED_SOURCE_COLUMNS  # noqa: E402
 from ia_backend.service import InsightAcceleratorService  # noqa: E402
@@ -35,12 +35,9 @@ def _create_typed_copy(conn, sql: str) -> None:
 def services():
     conn = duckdb.connect()
     load_table(conn, "sample_data", TEXT_COLUMNS, ROWS, text=True)
-    fallback = InsightAcceleratorService(DuckClient(conn), Settings(source_table="sample_data"))
-    fallback.resolve_source()
+    fallback = duck_service(conn, "sample_data")
     _create_typed_copy(conn, fallback.source_plan.typed_table_sql("sample_data_typed"))
-    typed = InsightAcceleratorService(DuckClient(conn), Settings(source_table="sample_data_typed"))
-    typed.resolve_source()
-    return fallback, typed
+    return fallback, duck_service(conn, "sample_data_typed")
 
 
 def test_typed_table_is_read_without_casting(services):

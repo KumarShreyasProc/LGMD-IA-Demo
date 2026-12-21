@@ -64,3 +64,20 @@ def _as_text(value, i: int):
     if value is None:
         return "null" if i % 2 else None
     return str(value)
+
+
+def duckdb_sorted_values(expr: str, cond: str, limit: int) -> str:
+    """QueryBuilder.sorted_values for DuckDB: list(DISTINCT) keeps NULLs, so they are filtered out."""
+    where = f"{expr} IS NOT NULL" + (f" AND {cond}" if cond else "")
+    return f"list_slice(list_sort(list(DISTINCT {expr}) FILTER (WHERE {where})), 1, {limit})"
+
+
+def duck_service(conn, source_table: str = "sample_data", **flags):
+    """A service on DuckDB, source resolved, with the DuckDB slicer-scan dialect hook."""
+    from ia_backend.config import Settings
+    from ia_backend.service import InsightAcceleratorService
+
+    svc = InsightAcceleratorService(DuckClient(conn), Settings(source_table=source_table, **flags))
+    svc.resolve_source()
+    svc.builder.sorted_values = duckdb_sorted_values
+    return svc

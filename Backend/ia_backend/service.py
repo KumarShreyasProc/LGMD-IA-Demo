@@ -168,6 +168,7 @@ class InsightAcceleratorService:
         self._source_table: str | None = None
         self._builder: QueryBuilder | None = None
         self._lock = threading.Lock()
+        self._single_scan_works = True  # set to False if the warehouse rejects the slicer scan
 
     # ---- source table ---------------------------------------------------- #
     @property
@@ -386,9 +387,32 @@ class InsightAcceleratorService:
             q = builder.distinct_values(name, others, limit)
             return name, [row["value"] for row in self.client.query(q.sql, q.params).rows]
 
+        def load_scan(scan: list[str]) -> list[tuple[str, list]]:
+            q = builder.slicer_values(scan, active, limit)
+            row = self.client.query(q.sql, q.params).rows[0]
+            out = []
+            for name in scan:
+                values = list(row[f"{name}__values"] or [])
+                if row[f"{name}__blank"] and len(values) < limit:
+                    values.append(None)  # like ORDER BY value NULLS LAST LIMIT n: blank last
+                out.append((name, values))
+            return out
+
+        scan = [n for n in names if not self.model.dimension(n).high_cardinality] \
+            if self.settings.use_single_scan_slicers and self._single_scan_works else []
+        alone = [n for n in names if n not in scan]
         with ThreadPoolExecutor(max_workers=min(len(names), self.settings.pool_size)) as pool:
-            jobs = [submit(pool, load, name) for name in names]
-            return dict(job.result() for job in jobs)
+            scan_job = submit(pool, load_scan, scan) if scan else None
+            jobs = [submit(pool, load, name) for name in alone]
+            found = dict(job.result() for job in jobs)
+            if scan_job:
+                try:
+                    found.update(scan_job.result())
+                except DatabaseError as exc:  # e.g. an engine without collect_set: use the per-slicer path
+                    log.warning("Single-scan slicer query failed; using one query per slicer from now on: %s", exc)
+                    self._single_scan_works = False
+                    found.update(dict(job.result() for job in [submit(pool, load, name) for name in scan]))
+        return {name: found[name] for name in names}
 
     def patients_on_drug(self, filters: Filters = None) -> dict:
         """Monthly patients on drug (new + continuing), discontinuations, the monthly

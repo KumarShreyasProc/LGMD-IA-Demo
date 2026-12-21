@@ -15,8 +15,7 @@ pytest.importorskip("sqlglot")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from duck import DuckClient, load_table  # noqa: E402
-from ia_backend.config import Settings  # noqa: E402
+from duck import duck_service, load_table  # noqa: E402
 from ia_backend.errors import QueryError  # noqa: E402
 from ia_backend.semantic_model import DERIVED_SOURCE_COLUMNS  # noqa: E402
 from ia_backend.service import InsightAcceleratorService  # noqa: E402
@@ -41,9 +40,7 @@ def conn():
 
 
 def _svc(conn, **flags) -> InsightAcceleratorService:
-    svc = InsightAcceleratorService(DuckClient(conn), Settings(source_table="sample_data", **flags))
-    svc.resolve_source()
-    return svc
+    return duck_service(conn, "sample_data", **flags)
 
 
 def _same(a, b) -> bool:
