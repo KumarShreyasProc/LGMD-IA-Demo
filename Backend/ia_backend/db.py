@@ -1,6 +1,8 @@
 """Databricks SQL warehouse access: connection pool, TTL cache, JSON-friendly results."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import queue
 import threading
@@ -12,6 +14,7 @@ from typing import Any
 
 from .config import Settings
 from .errors import DatabaseError
+from .request_context import request_id
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +44,25 @@ def _plain(value: Any) -> Any:
     if isinstance(value, Decimal):
         return int(value) if value == value.to_integral_value() else float(value)
     return value
+
+
+def mask_params(params: dict[str, Any]) -> dict[str, str]:
+    """Parameter names and types only: values can be patient IDs."""
+    return {k: f"<{type(v).__name__}>" for k, v in params.items()}
+
+
+def _ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _log_query(cache: str, started: float, result: QueryResult, sql: str, params: dict[str, Any]) -> None:
+    """One INFO line per query (request ID, cache hit/miss, duration); SQL text at DEBUG."""
+    if log.isEnabledFor(logging.INFO):
+        log.info(json.dumps({
+            "event": "query", "request_id": request_id.get(), "cache": cache, "duration_ms": _ms(started),
+            "rows": len(result.rows), "sql_id": hashlib.sha1(sql.encode()).hexdigest()[:12]}))
+    if log.isEnabledFor(logging.DEBUG):
+        log.debug("SQL:\n%s\nparams=%s", sql, mask_params(params))
 
 
 class _TTLCache:
@@ -149,11 +171,14 @@ class DatabricksClient:
         """`max_rows` stops reading after that many rows (meta.truncated says so)."""
         params = params or {}
         key = (sql, tuple(sorted(params.items())), max_rows)
+        started = time.perf_counter()
         if use_cache and (cached := self.cache.get(key)) is not None:
+            _log_query("hit", started, cached, sql, params)
             return cached
         result = self._execute(sql, params, max_rows)
         if use_cache:
             self.cache.set(key, result)
+        _log_query("miss" if use_cache else "bypass", started, result, sql, params)
         return result
 
     @staticmethod
@@ -178,10 +203,10 @@ class DatabricksClient:
                 if attempt == 1 and reused:  # pooled connection may have expired: retry once
                     log.info("Retrying query on a fresh connection after: %s", exc)
                     continue
-                log.error("Query failed: %s\nSQL:\n%s\nparams=%s", exc, sql, params)
+                log.error("%s\nSQL:\n%s\nparams=%s", json.dumps({
+                    "event": "query_failed", "request_id": request_id.get(),
+                    "duration_ms": _ms(started), "error": str(exc)}), sql, mask_params(params))
                 raise DatabaseError(str(exc)) from exc
             self._release(conn)
-            log.debug("%d rows in %.2fs\n%s\nparams=%s", len(result.rows),
-                      time.perf_counter() - started, sql, params)
             return result
         raise DatabaseError("Query failed after retry.")  # pragma: no cover

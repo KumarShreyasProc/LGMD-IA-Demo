@@ -19,6 +19,7 @@ from typing import Any, Iterable, Mapping
 from .config import Settings, check_table_name, quote_table
 from .db import QueryResult
 from .errors import DatabaseError
+from .request_context import submit
 from .query_builder import MAX_DETAIL_ROWS, QueryBuilder, SqlQuery, merge_filters, quote_ident
 from .semantic_model import DATE_BASES, DERIVED_SOURCE_COLUMNS, MODEL, QUERY_TIME_COLUMNS, SemanticModel
 
@@ -314,8 +315,8 @@ class InsightAcceleratorService:
                                      list(order_by or DEFAULT_PATIENT_ORDER), limit, offset)
         count = self.builder.count(filters)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            page_job = pool.submit(self._run, detail)
-            count_job = pool.submit(self.client.query, count.sql, count.params)
+            page_job = submit(pool, self._run, detail)
+            count_job = submit(pool, self.client.query, count.sql, count.params)
             page, total = page_job.result(), count_job.result().rows[0]["row_count"]
         return {**page.as_dict(), "total": int(total or 0), "limit": limit, "offset": offset}
 
@@ -340,7 +341,8 @@ class InsightAcceleratorService:
             return name, [row["value"] for row in self.client.query(q.sql, q.params).rows]
 
         with ThreadPoolExecutor(max_workers=min(len(names), self.settings.pool_size)) as pool:
-            return dict(pool.map(load, names))
+            jobs = [submit(pool, load, name) for name in names]
+            return dict(job.result() for job in jobs)
 
     def patients_on_drug(self, filters: Filters = None) -> dict:
         """Monthly patients on drug (new + continuing), discontinuations, the monthly

@@ -2,18 +2,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from ia_backend.api import register_error_handlers, router
+from ia_backend.api import register_error_handlers, router, server_error
 from ia_backend.config import Settings
 from ia_backend.db import DatabricksClient
+from ia_backend.request_context import new_request_id, request_id
 from ia_backend.service import InsightAcceleratorService
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -41,6 +44,31 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
         return
     # Mounted last, so /api/*, /docs and /openapi.json are matched first.
     app.mount("/", _Frontend(directory=dist, html=True), name="frontend")
+
+
+access_log = logging.getLogger("ia_backend.access")
+
+
+async def _request_log(request: Request, call_next):
+    """Request ID (an incoming X-Request-ID is reused) for every log line of the request, one JSON
+    access-log line per request, and the ID in the X-Request-ID response header."""
+    rid = new_request_id(request.headers.get("x-request-id"))
+    token = request_id.set(rid)
+    started = time.perf_counter()
+    try:
+        try:
+            response = await call_next(request)
+        except Exception:  # noqa: BLE001 - unexpected error: log it all, send a generic message
+            log.exception("Unhandled error (request %s)", rid)
+            response = server_error(500, "internal_error", "Something went wrong.")
+        response.headers["X-Request-ID"] = rid
+        access_log.info(json.dumps({
+            "request_id": rid, "user": request.headers.get("x-forwarded-email"),
+            "method": request.method, "path": request.url.path, "status": response.status_code,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1)}))
+        return response
+    finally:
+        request_id.reset(token)
 
 
 async def _resolve_source(service: InsightAcceleratorService) -> None:
@@ -71,6 +99,7 @@ def create_app(settings: Settings | None = None, frontend_dist: Path = FRONTEND_
                        allow_methods=["*"], allow_headers=["*"])
     app.include_router(router)
     register_error_handlers(app)
+    app.middleware("http")(_request_log)
     _mount_frontend(app, frontend_dist)
     return app
 

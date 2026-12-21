@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import logging
 import datetime as dt
 import io
 from typing import Any, Iterable, Iterator, Literal
@@ -12,8 +13,10 @@ from pydantic import BaseModel, Field
 
 from .errors import ConfigError, DatabaseError, QueryError
 from .query_builder import MAX_AGGREGATE_ROWS
+from .request_context import request_id
 from .service import InsightAcceleratorService
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Insight Accelerator"])
 
 DEFAULT_QUERY_LIMIT = 5_000  # /api/query rows when the request gives no limit
@@ -192,10 +195,20 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _query_error(_: Request, exc: QueryError):
         return JSONResponse(status_code=400, content={"error": "invalid_request", "detail": str(exc)})
 
+    # Server-side failures: the full error goes to the log, the browser gets a generic message
+    # and the request ID to quote (warehouse errors can echo SQL and filter values).
     @app.exception_handler(DatabaseError)
     async def _database_error(_: Request, exc: DatabaseError):
-        return JSONResponse(status_code=502, content={"error": "databricks_error", "detail": str(exc)})
+        log.error("Databricks error (request %s): %s", request_id.get(), exc)
+        return server_error(502, "databricks_error", "The data warehouse could not run the query.")
 
     @app.exception_handler(ConfigError)
     async def _config_error(_: Request, exc: ConfigError):
-        return JSONResponse(status_code=500, content={"error": "configuration", "detail": str(exc)})
+        log.error("Configuration error (request %s): %s", request_id.get(), exc)
+        return server_error(500, "configuration", "The app is not configured correctly.")
+
+
+def server_error(status: int, error: str, message: str) -> JSONResponse:
+    rid = request_id.get()
+    return JSONResponse(status_code=status, content={
+        "error": error, "detail": f"{message} Reference: {rid}" if rid else message, "request_id": rid})

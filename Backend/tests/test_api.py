@@ -115,3 +115,93 @@ def test_query_without_limit_gets_the_default_cap():
     assert status == 200 and sql.endswith(f"LIMIT {DEFAULT_QUERY_LIMIT}")
     status, _, _ = asgi_request(app, "POST", "/api/query", {"measures": ["new_patients_written"], "limit": 60_000})
     assert status == 400  # MAX_AGGREGATE_ROWS still enforced
+
+
+# ---- item 5: request IDs, access log, masked query logs, generic errors ----- #
+import logging  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+
+from ia_backend.db import DatabricksClient, QueryResult  # noqa: E402
+from ia_backend.errors import DatabaseError  # noqa: E402
+from ia_backend.request_context import request_id, submit  # noqa: E402
+
+
+def test_request_id_is_returned_and_reused():
+    app = _app()
+    _, headers, _ = asgi_request(app, "GET", "/api/health")
+    assert len(headers["x-request-id"]) == 32
+    _, headers, _ = asgi_request(app, "GET", "/api/health", headers={"X-Request-ID": "abc-123"})
+    assert headers["x-request-id"] == "abc-123"
+    _, headers, _ = asgi_request(app, "GET", "/api/health", headers={"X-Request-ID": "bad id\nforged log line"})
+    assert headers["x-request-id"] != "bad id\nforged log line" and len(headers["x-request-id"]) == 32
+
+
+def test_one_json_access_log_line_per_request(caplog):
+    with caplog.at_level(logging.INFO, logger="ia_backend.access"):
+        asgi_request(_app(), "POST", "/api/kpis", {"measures": ["new_patients_written"]},
+                     headers={"X-Request-ID": "r1", "X-Forwarded-Email": "someone@example.com"})
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "ia_backend.access"]
+    assert len(lines) == 1
+    line = lines[0]
+    assert {k: line[k] for k in ("request_id", "user", "method", "path", "status")} == {
+        "request_id": "r1", "user": "someone@example.com", "method": "POST", "path": "/api/kpis", "status": 200}
+    assert line["duration_ms"] >= 0
+
+
+class _Failing:
+    def query(self, *args, **kwargs):
+        raise DatabaseError("SQL error near 'P00042': secret detail")
+
+
+def test_warehouse_errors_are_generic_with_the_request_id(caplog):
+    app = _app()
+    app.state.service.resolve_source()
+    app.state.service.client = _Failing()
+    with caplog.at_level(logging.ERROR):
+        status, headers, body = asgi_request(app, "POST", "/api/patients", {"limit": 5},
+                                             headers={"X-Request-ID": "r2"})
+    data = json.loads(body)
+    assert status == 502 and data["error"] == "databricks_error" and data["request_id"] == "r2"
+    assert "P00042" not in body.decode() and "r2" in data["detail"] and headers["x-request-id"] == "r2"
+    assert any("P00042" in r.getMessage() for r in caplog.records)  # full error stays in the server log
+
+
+def test_unexpected_errors_are_generic(caplog):
+    app = _app()
+
+    class Broken:
+        def kpis(self, *a, **k):
+            raise RuntimeError("boom with patient P00042")
+
+    app.state.service = Broken()
+    with caplog.at_level(logging.ERROR):
+        status, headers, body = asgi_request(app, "POST", "/api/kpis", {}, headers={"X-Request-ID": "r3"})
+    assert status == 500 and b"P00042" not in body and json.loads(body)["request_id"] == "r3"
+    assert headers["x-request-id"] == "r3"
+    assert any("boom" in (r.exc_text or "") or "boom" in str(r.exc_info) for r in caplog.records)
+
+
+def test_query_logs_carry_request_id_cache_and_masked_params(caplog):
+    client = DatabricksClient(Settings(cache_ttl_seconds=60))
+    client._execute = lambda sql, params, max_rows=None: QueryResult(["n"], [{"n": 1}])
+    token = request_id.set("r4")
+    try:
+        with caplog.at_level(logging.DEBUG, logger="ia_backend.db"):
+            client.query("SELECT 1 WHERE id = :p0", {"p0": "P00042"})
+            client.query("SELECT 1 WHERE id = :p0", {"p0": "P00042"})
+    finally:
+        request_id.reset(token)
+    events = [json.loads(r.getMessage()) for r in caplog.records if r.getMessage().startswith("{")]
+    assert [(e["request_id"], e["cache"]) for e in events] == [("r4", "miss"), ("r4", "hit")]
+    assert all("duration_ms" in e for e in events)
+    assert not any("P00042" in r.getMessage() for r in caplog.records)
+    assert any("<str>" in r.getMessage() for r in caplog.records)
+
+
+def test_request_id_reaches_worker_threads():
+    token = request_id.set("r5")
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert submit(pool, request_id.get).result() == "r5"
+    finally:
+        request_id.reset(token)
