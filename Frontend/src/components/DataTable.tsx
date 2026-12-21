@@ -2,6 +2,17 @@ import { useMemo, useState } from 'react';
 import { formatValue, type Value } from '../data/api';
 import { compareValues as compare } from '../data/sort';
 
+export type Sort = { col: number; dir: 1 | -1 } | null;
+
+/** The server sorts and pages: `rows` is the current page of `total` rows. */
+export interface ServerPaging {
+  total: number;
+  page: number;
+  onPage: (page: number) => void;
+  sort: Sort;
+  onSort: (sort: Sort) => void;
+}
+
 interface Props {
   columns: string[];
   rows: Value[][]; // raw values: sorting is numeric/text on these, display uses `format`
@@ -9,26 +20,31 @@ interface Props {
   total?: string[];
   pageSize?: number;
   numericFrom?: number; // columns at or after this index are right-aligned
+  server?: ServerPaging;
 }
 
 
 /** Blue-header table with sorting and paging, like the Power BI table visual. */
-export function DataTable({ columns, rows, format = (v) => formatValue(v), total, pageSize = 15, numericFrom = 1 }: Props) {
-  const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
-  const [page, setPage] = useState(0);
+export function DataTable({ columns, rows, format = (v) => formatValue(v), total, pageSize = 15, numericFrom = 1, server }: Props) {
+  const [localSort, setLocalSort] = useState<Sort>(null);
+  const [localPage, setLocalPage] = useState(0);
+  const sort = server ? server.sort : localSort;
+  const setSort = server ? server.onSort : setLocalSort;
+  const setPage = server ? server.onPage : setLocalPage;
 
   const sorted = useMemo(() => {
-    if (!sort) return rows;
+    if (!sort || server) return rows;
     return [...rows].sort((a, b) => {
       const x = a[sort.col], y = b[sort.col];
       if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1; // blanks last
       return compare(x, y) * sort.dir;
     });
-  }, [rows, sort]);
+  }, [rows, sort, server]);
 
-  const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const current = Math.min(page, pages - 1); // new data can have fewer pages
-  const view = sorted.slice(current * pageSize, current * pageSize + pageSize);
+  const rowCount = server ? server.total : sorted.length;
+  const pages = Math.max(1, Math.ceil(rowCount / pageSize));
+  const current = Math.min(server ? server.page : localPage, pages - 1); // new data can have fewer pages
+  const view = server ? rows : sorted.slice(current * pageSize, current * pageSize + pageSize);
   const clickHeader = (i: number) => setSort(sort?.col === i ? { col: i, dir: (sort.dir * -1) as 1 | -1 } : { col: i, dir: -1 });
 
   return (
@@ -59,7 +75,7 @@ export function DataTable({ columns, rows, format = (v) => formatValue(v), total
       {pages > 1 && (
         <div className="pager">
           <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</button>
-          <span>Page {current + 1} of {pages} · {rows.length.toLocaleString()} rows</span>
+          <span>Page {current + 1} of {pages.toLocaleString()} · {rowCount.toLocaleString()} rows</span>
           <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next</button>
         </div>
       )}

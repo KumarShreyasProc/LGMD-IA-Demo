@@ -52,7 +52,18 @@ export const api = {
   kpis: (measures: string[], filters: ApiFilters = {}) => request<KpiResult>('kpis', { measures, filters }),
   trend: (body: { date_basis: DateBasis; grain: 'month'; measures: string[]; filters: ApiFilters }) =>
     request<QueryResult>('trend', body),
-  patients: (body: { columns: string[]; filters: ApiFilters; limit: number }) => request<PatientsResult>('patients', body),
+  patients: (body: { columns: string[]; filters: ApiFilters; limit: number; offset?: number; order_by?: string[] }) =>
+    request<PatientsResult>('patients', body),
+  /** CSV of the patient table (first 10,000 rows), built and escaped by the backend. */
+  patientsExport: async (body: { columns: string[]; filters: ApiFilters; order_by?: string[]; labels: Record<string, string> }) => {
+    const res = await fetch('/api/patients/export', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('text/csv')) {
+      throw new Error(`Export failed (HTTP ${res.status}). Reload the page and try again.`);
+    }
+    return res.blob();
+  },
   patientsOnDrug: (filters: ApiFilters) =>
     request<QueryResult & { meta: { launch_month: string | null; launch_cohort_months: number } }>('patients-on-drug', { filters }),
   filterOptions: (dimensions: string[], filters: ApiFilters) =>

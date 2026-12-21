@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { DATE_FILTERS, DETAIL_FILTER_GROUPS } from '../config/model';
 import { api, byName, formatValue, slicerSearch, useApi, useDebounced, useFilterOptions, type Value } from '../data/api';
 import { useFilters, pageFilters } from '../state/filters';
 import { AppliedFilters } from '../components/AppliedFilters';
 import { MultiSelect } from '../components/MultiSelect';
 import { DateRange } from '../components/DateRange';
-import { DataTable, downloadCsv } from '../components/DataTable';
+import { DataTable, type Sort } from '../components/DataTable';
 import { Panel } from '../components/Panel';
 
 // Patient-level columns (backend dimension → header shown in the Power BI page).
@@ -33,7 +33,7 @@ const SLICERS = DETAIL_FILTER_GROUPS.flatMap((g) => g.filters);
 
 // Total row: backend measure for each summable column.
 const TOTALS: Record<string, string> = { new_ptnt_written: 'new_patients_written', new_ptnt_filled: 'new_patients_filled' };
-const ROW_LIMIT = 10_000; // backend maximum per request
+const TIEBREAK = 'crx_ptnt_id'; // keeps rows in a stable order across pages
 
 export function DetailedTable() {
   const [showFilters, setShowFilters] = useState(true);
@@ -46,12 +46,28 @@ export function DetailedTable() {
   const idSearch = useDebounced(patientId);
   const { filters, applied, notApplied } = pageFilters({ ...state, patientId: idSearch }, 'detail');
   const key = JSON.stringify(filters);
-  const patients = useApi(`patients:${key}`, () => api.patients({ columns: COLUMN_IDS, filters, limit: ROW_LIMIT }));
+
+  // The server sorts and pages: one page of rows per request, sorted by column id (not position,
+  // since columns can be hidden). A change of filters, sort or page size goes back to the first page.
+  const pageSize = showFilters ? 8 : 18;
+  const [sort, setSort] = useState<{ id: string; dir: 1 | -1 } | null>(null);
+  const [page, setPage] = useState({ key: '', index: 0 });
+  const pageKey = JSON.stringify([key, sort, pageSize]);
+  const pageIndex = page.key === pageKey ? page.index : 0;
+  const orderBy = sort ? [`${sort.dir < 0 ? '-' : ''}${sort.id}`, ...(sort.id === TIEBREAK ? [] : [TIEBREAK])] : undefined;
+  const request = { columns: COLUMN_IDS, filters, limit: pageSize, offset: pageIndex * pageSize, order_by: orderBy };
+  const patients = useApi(`patients:${JSON.stringify(request)}`, () => api.patients(request));
   const totals = useApi(`patient-totals:${key}`, () => api.kpis(Object.values(TOTALS), filters));
   const options = useFilterOptions(SLICERS, filters);
+  const [exporting, setExporting] = useState<{ busy: boolean; error?: string }>({ busy: false });
 
-  const meta = byName(patients.data?.fields);
-  const rows = patients.data?.rows ?? [];
+  // Keep the last page on screen while the next one loads, so the pager doesn't jump.
+  const shown = useRef(patients.data);
+  if (patients.data) shown.current = patients.data;
+  const data = patients.data ?? (patients.loading ? shown.current : undefined);
+
+  const meta = byName(data?.fields);
+  const rows = data?.rows ?? [];
   const tableRows = rows.map((r) => columns.map((c) => r[c] ?? null));
   const format = (v: Value, i: number) => formatValue(v, meta[columns[i]]);
   const totalMeta = byName(totals.data?.fields);
@@ -59,7 +75,21 @@ export function DetailedTable() {
     i === 0 ? 'Total' : TOTALS[c] && totals.data ? formatValue(totals.data.values[TOTALS[c]], totalMeta[TOTALS[c]]) : '');
   const headers = columns.map(columnLabel);
   const activeCount = applied.length;
-  const truncated = patients.data && patients.data.total > rows.length;
+  const tableSort: Sort = sort && columns.includes(sort.id) ? { col: columns.indexOf(sort.id), dir: sort.dir } : null;
+
+  const exportCsv = async () => {
+    setExporting({ busy: true });
+    try {
+      const blob = await api.patientsExport({ columns, filters, order_by: orderBy, labels: Object.fromEntries(columns.map((c) => [c, columnLabel(c)])) });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'patient-detail.csv'; a.click();
+      URL.revokeObjectURL(url);
+      setExporting({ busy: false });
+    } catch (err) {
+      setExporting({ busy: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
 
   return (
     <div className="page detail">
@@ -71,8 +101,10 @@ export function DetailedTable() {
           Choose columns
         </button>
         <span className="spacer" />
-        <button type="button" className="export" disabled={!rows.length}
-          onClick={() => downloadCsv('patient-detail.csv', headers, tableRows.map((r) => r.map(format)))}>Export CSV</button>
+        <button type="button" className="export" disabled={!rows.length || !columns.length || exporting.busy}
+          title="Downloads up to the first 10,000 patients for these filters" onClick={exportCsv}>
+          {exporting.busy ? 'Exporting…' : 'Export CSV'}
+        </button>
       </div>
 
       {showColumns && (
@@ -122,7 +154,7 @@ export function DetailedTable() {
 
       {columns.length === 0 ? (
         <section className="empty"><p><strong>No columns selected.</strong> Use “Choose columns” to add some.</p></section>
-      ) : patients.loading ? (
+      ) : !data && patients.loading ? (
         <p className="muted pad">Loading patients…</p>
       ) : patients.error ? (
         <p className="error pad">Couldn't load patients: {patients.error}</p>
@@ -130,12 +162,15 @@ export function DetailedTable() {
         <section className="empty"><p><strong>No patients match these filters.</strong> Remove a filter to see results.</p></section>
       ) : (
         <>
-          <DataTable columns={headers} rows={tableRows} format={format} total={total} numericFrom={99} pageSize={showFilters ? 8 : 18} />
-          {truncated && (
-            <p className="muted">
-              Showing the first {rows.length.toLocaleString()} of {patients.data!.total.toLocaleString()} patients. Add filters to narrow the list (Export CSV includes the rows shown).
-            </p>
+          <DataTable columns={headers} rows={tableRows} format={format} total={total} numericFrom={99} pageSize={pageSize}
+            server={{
+              total: data!.total, page: pageIndex, onPage: (index) => setPage({ key: pageKey, index }), sort: tableSort,
+              onSort: (s) => setSort(s ? { id: columns[s.col], dir: s.dir } : null),
+            }} />
+          {data!.total > 10_000 && (
+            <p className="muted">Export CSV includes the first 10,000 of {data!.total.toLocaleString()} patients. Add filters to narrow the list.</p>
           )}
+          {exporting.error && <p className="error">{exporting.error}</p>}
           {totals.error && <p className="error">Couldn't load totals: {totals.error}</p>}
         </>
       )}

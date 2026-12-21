@@ -19,7 +19,7 @@ from typing import Any, Iterable, Mapping
 from .config import Settings, quote_table
 from .db import QueryResult
 from .errors import DatabaseError
-from .query_builder import QueryBuilder, SqlQuery, merge_filters, quote_ident
+from .query_builder import MAX_DETAIL_ROWS, QueryBuilder, SqlQuery, merge_filters, quote_ident
 from .semantic_model import DATE_BASES, DERIVED_SOURCE_COLUMNS, MODEL, SemanticModel
 
 log = logging.getLogger(__name__)
@@ -49,6 +49,7 @@ PATIENT_COLUMNS = [
     "enrollment_pyr_typ", "first_fill_date", "first_paid_fill_date", "current_status",
     "current_sub_status", "last_shipment_date", "total_shipments",
 ]
+DEFAULT_PATIENT_ORDER = ["-enrollment_date", "crx_ptnt_id"]
 FUNNEL_STAGES = [
     ("Written", "new_patients_written"),
     ("Initiated therapy", "initiated_therapy_count"),
@@ -244,13 +245,21 @@ class InsightAcceleratorService:
     def patients(self, columns: Iterable[str] | None = None, filters: Filters = None,
                  order_by: Iterable[str] | None = None, limit: int = 100,
                  offset: int = 0) -> dict:
-        """Patient-level detail table with paging."""
-        page = self._run(self.builder.detail(
-            list(columns or PATIENT_COLUMNS), filters,
-            list(order_by or ["-enrollment_date", "crx_ptnt_id"]), limit, offset))
+        """Patient-level detail table with paging. The page and the total count run concurrently."""
+        detail = self.builder.detail(list(columns or PATIENT_COLUMNS), filters,
+                                     list(order_by or DEFAULT_PATIENT_ORDER), limit, offset)
         count = self.builder.count(filters)
-        total = self.client.query(count.sql, count.params).rows[0]["row_count"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            page_job = pool.submit(self._run, detail)
+            count_job = pool.submit(self.client.query, count.sql, count.params)
+            page, total = page_job.result(), count_job.result().rows[0]["row_count"]
         return {**page.as_dict(), "total": int(total or 0), "limit": limit, "offset": offset}
+
+    def patients_export(self, columns: Iterable[str] | None = None, filters: Filters = None,
+                        order_by: Iterable[str] | None = None) -> QueryResult:
+        """Patient rows for a CSV export: the first MAX_DETAIL_ROWS in the table's order."""
+        return self._run(self.builder.detail(list(columns or PATIENT_COLUMNS), filters,
+                                             list(order_by or DEFAULT_PATIENT_ORDER), MAX_DETAIL_ROWS, 0))
 
     def filter_options(self, dimensions: Iterable[str] | None = None, filters: Filters = None,
                        limit: int = 500) -> dict[str, list]:
